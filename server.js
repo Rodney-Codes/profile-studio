@@ -1,9 +1,12 @@
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
+import { loadEnvFile } from 'node:process'
 import sirv from 'sirv'
 import { createGithubRoutes } from './githubRoutes.js'
 import { createCloudflareRoutes } from './cloudflareRoutes.js'
+
+if (existsSync('.env.local')) loadEnvFile('.env.local')
 
 const directory = fileURLToPath(new URL('./dist/', import.meta.url))
 if (!existsSync(new URL('./dist/index.html', import.meta.url))) {

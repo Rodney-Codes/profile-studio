@@ -1,9 +1,18 @@
-import { strToU8, zipSync } from 'fflate'
+import { strToU8, unzipSync, zipSync } from 'fflate'
 import assets from 'virtual:portfolio-website-assets'
 import { escapeHtml } from './resumeText'
 
+async function loadWebsiteRuntime() {
+  if (assets.sources) {
+    return Object.fromEntries(Object.entries(assets.sources).map(([name, source]) => [name, strToU8(source)]))
+  }
+  const response = await fetch(assets.url)
+  if (!response.ok) throw new Error('Could not load the website files. Refresh Folio Studio and try again.')
+  return unzipSync(new Uint8Array(await response.arrayBuffer()))
+}
+
 export async function buildPortfolioWebsite(data, { pdf, driveUrl }) {
-  const files = Object.fromEntries(Object.entries(assets).map(([name, source]) => [name, strToU8(source)]))
+  const files = await loadWebsiteRuntime()
   let resumeLink
   if (pdf) {
     const bytes = new Uint8Array(await pdf.arrayBuffer())

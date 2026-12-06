@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "start": "node --env-file-if-exists=.env.local server.js",
+    "start": "node server.js",
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview"
