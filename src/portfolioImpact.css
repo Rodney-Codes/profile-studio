@@ -1,0 +1,45 @@
+.impact-card {
+  position: relative;
+  min-width: 0;
+  border: 2px solid #e2e8f0;
+  overflow-wrap: anywhere;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+.format2-app[data-color-mode="dark"] .impact-card { border-color: #334155; }
+.format2-app .impact-card:hover {
+  border-color: var(--impact-accent);
+  box-shadow: 0 10px 24px rgb(15 23 42 / 14%);
+}
+.impact-card-icon {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--impact-accent);
+  color: #fff;
+  transform: rotate(12deg);
+  transition: transform 200ms ease;
+}
+.impact-card:hover .impact-card-icon { transform: rotate(45deg); }
+.impact-card-value { color: var(--impact-accent); }
+.impact-card-title, .impact-card-body { white-space: pre-line; transition: color 180ms ease; }
+.format2-app .impact-card:hover :is(.impact-card-title, .impact-card-body) { color: var(--impact-ink) !important; }
+.format2-app[data-color-mode="dark"] .impact-card:hover :is(.impact-card-title, .impact-card-body) { color: var(--impact-tint) !important; }
+.approach-card-icon {
+  color: var(--impact-accent);
+  background: color-mix(in srgb, var(--impact-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--impact-accent) 24%, transparent);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+.approach-card:hover .approach-card-icon {
+  color: var(--impact-ink);
+  background: color-mix(in srgb, var(--impact-accent) 20%, transparent);
+}
+.format2-app[data-color-mode="dark"] .approach-card:hover .approach-card-icon { color: var(--impact-tint); }
+@media (prefers-reduced-motion: reduce) {
+  .impact-card, .impact-card-icon, .impact-card-title, .impact-card-body, .approach-card-icon { transition: none; }
+}

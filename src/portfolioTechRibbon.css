@@ -1,0 +1,9 @@
+.tech-ribbon-viewport { overflow: hidden; container-type: inline-size; }
+.tech-ribbon-viewport .logo-marquee-track { gap: 0; }
+.tech-ribbon-viewport .logo-marquee-content { min-width: 100cqw; justify-content: space-around; padding-inline: 1.5rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tech-ribbon-viewport { overflow-x: auto; }
+  .tech-ribbon-viewport .logo-marquee-track { animation: none; }
+  .tech-ribbon-viewport .logo-marquee-content[aria-hidden="true"] { display: none; }
+}

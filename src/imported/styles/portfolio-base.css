@@ -1,0 +1,74 @@
+html {
+  scroll-behavior: smooth;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  font-family: "DM Sans", system-ui, sans-serif;
+  font-size: 1rem;
+  line-height: 1.55;
+  color: #e6edf3;
+  background: #0d1117;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  padding: 0.5rem 1rem;
+  background: #58a6ff;
+  color: #010409;
+  z-index: 100;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
+.app-loading {
+  text-align: center;
+  padding: 4rem 1rem;
+  color: #8b949e;
+}
+
+.portfolio-preview-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 10px 16px;
+  background: #fff6df;
+  border-bottom: 1px solid #e8cb89;
+  color: #593e0d;
+  font-size: .875rem;
+  text-align: center;
+}
+
+.portfolio-preview-banner strong { color: #3f2a07; }
+.portfolio-standalone .format2-navigation { position: sticky; }
+.portfolio-standalone #intro { padding-top: 2rem; }
+.portfolio-standalone .app-loading a { color: #8cc6ff; text-decoration: underline; }
+
+.portfolio-editor-preview [data-portfolio-target] { cursor: pointer; }
+.portfolio-editor-preview [data-portfolio-selected],
+.portfolio-editor-preview [data-portfolio-target]:focus-visible,
+.portfolio-editor-preview [data-portfolio-target]:hover:not(:has([data-portfolio-target]:hover)) {
+  outline: 2px solid #60a5fa;
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.stat-badge:hover,
+.stat-badge:focus-within,
+.stat-badge:has([data-portfolio-selected]) {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-badge.animate-float {
+    animation: none;
+  }
+}

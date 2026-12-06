@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Resume Main Release</title>
+    <style>
+      .export-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 1rem; padding: 12px; background: #edf5f1; color: #243633; font: 14px system-ui, sans-serif; }
+      .export-toolbar button { padding: 7px 12px; cursor: pointer; }
+      @media print { .export-toolbar { display: none; } }
+    </style>
+  </head>
+  <body>
+    <aside class="export-toolbar" aria-label="Resume export">
+      <button type="button" disabled>Print / Save as PDF</button>
+      <span>Choose Save as PDF in your browser’s print dialog.</span>
+    </aside>
+    <script type="module" src="/src/resume-export.js"></script>
+  </body>
+</html>

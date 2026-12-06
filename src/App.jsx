@@ -1,0 +1,424 @@
+import { useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef } from 'react'
+import './App.css'
+import { draftStorageKey, hasLocalDraft, isDriveDraft, loadDraft, preparePortfolio, saveDraftSyncAnchor, selectDriveDraft } from './profileDrafts'
+import { resumeSnapshot } from './resumeHistory'
+import PortfolioFrame from './PortfolioFrame'
+import PublishPortfolio from './PublishPortfolio'
+import DrivePanel from './DrivePanel'
+import DataPortfolioEditor from './DataPortfolioEditor'
+import ResumeEditor from './ResumeEditor'
+import ResumeFormatting, { LocalTextFormatting } from './ResumeFormatting.jsx'
+import ResumeFrame from './ResumeFrame'
+import { resumeDesigns } from './resumeDesigns'
+import { linkedinProfileUrl } from './resumeContact'
+import { loadProfile, portfolioData } from './templates'
+import { numberTemplates } from './numberTemplates'
+import { clearDriveSession, connectDrive, googleClientId, hasDriveSession, loadGoogleIdentity, restoreDriveSession } from './driveStorage'
+import { useDrivePortrait } from './drivePortrait'
+import { editorDocumentChannel } from './editorDocumentChannel'
+
+const portfolioTemplates = numberTemplates({
+  data: { Editor: DataPortfolioEditor, previewUrl: './portfolio-preview.html', getPreviewData: portfolioData },
+}, 'Professional Portfolio Template')
+
+async function readDriveDrafts(store) {
+  const [existing, blank] = await Promise.all(['existing', 'blank'].map(key => store.read(`resume-portfolio-${key}`)))
+  return { existing, blank }
+}
+
+function App() {
+  const [draft, setDraft] = useState('blank')
+  const [profile, setProfile] = useState(() => loadDraft(draft))
+  const [view, setView] = useState(() =>
+    new URLSearchParams(location.search).get('view') === 'portfolio' ? 'portfolio' : 'resume',
+  )
+  const [saveError, setSaveError] = useState(false)
+  const [previewSelection, setPreviewSelection] = useState(null)
+  const [editorSelection, setEditorSelection] = useState(null)
+  const [drive, setDrive] = useState(null)
+  const activeDrive = useRef(null)
+  const [googleReady, setGoogleReady] = useState(false)
+  const [signingIn, setSigningIn] = useState(false)
+  const [restoringGoogle, setRestoringGoogle] = useState(hasDriveSession)
+  const [draftChoice, setDraftChoice] = useState(null)
+  const [draftChoiceError, setDraftChoiceError] = useState('')
+  const draftChoiceDialog = useRef(null)
+  const [googleError, setGoogleError] = useState('')
+  const [documentId, setDocumentId] = useState(() => crypto.randomUUID())
+  const documents = useRef(null)
+  const account = drive?.user.permissionId
+  const hasLinkedIn = Boolean(linkedinProfileUrl(profile.linkedin))
+  const portfolioTemplate = Object.hasOwn(portfolioTemplates, profile.portfolioTemplate) ? profile.portfolioTemplate : 'data'
+  const { label: templateLabel, Editor: PortfolioEditor, previewUrl, getPreviewData } = portfolioTemplates[portfolioTemplate]
+  const documentHash = `#editor=${documentId}`
+  const resumeExportUrl = `./resume-export.html${documentHash}`
+  const portfolioProfile = preparePortfolio(profile)
+  const returnToGuest = useCallback(() => {
+    clearDriveSession()
+    setDrive(null)
+    setDraft('blank')
+    setProfile(loadDraft('blank'))
+    setDocumentId(crypto.randomUUID())
+    setEditorSelection(null)
+    setPreviewSelection(null)
+  }, [])
+  const onDriveExpired = useCallback(store => {
+    if (activeDrive.current !== store) return
+    store.close()
+    activeDrive.current = null
+    returnToGuest()
+    setGoogleError('Your session expired. Sign in again to resume syncing.')
+  }, [returnToGuest])
+  const portrait = useDrivePortrait(drive, draft, profile.portfolioHero.photo, onDriveExpired, (store, savedDraft, references) => {
+    const hero = profile.portfolioHero
+    if (activeDrive.current !== store || draft !== savedDraft || hero.photo.source !== 'drive' || hero.photo.upload || hero.photo.driveCutout) return false
+    return saveProfile({ ...profile, portfolioHero: { ...hero, photo: { ...hero.photo, ...references } } })
+  })
+
+  useEffect(() => {
+    if (!googleClientId) return
+    loadGoogleIdentity().then(() => setGoogleReady(true), error => setGoogleError(error.message))
+  }, [])
+
+  const sendDocuments = useEffectEvent(() => {
+    documents.current?.postMessage({ profile: portfolioProfile, uploadedPortrait: portrait?.url, resumeExportUrl })
+  })
+  useEffect(() => {
+    const channel = editorDocumentChannel(documentId)
+    documents.current = channel
+    channel.addEventListener('message', event => { if (event.data === 'request') sendDocuments() })
+    return () => {
+      channel.postMessage(null)
+      channel.close()
+      documents.current = null
+    }
+  }, [documentId])
+  useEffect(() => { sendDocuments() }, [documentId, portfolioProfile, portrait, resumeExportUrl])
+
+  useEffect(() => {
+    const dialog = draftChoiceDialog.current
+    if (draftChoice && !dialog.open) dialog.showModal()
+    if (!draftChoice && dialog.open) dialog.close()
+  }, [draftChoice])
+
+  const openDriveWorkspace = useCallback((store, next, nextProfile) => {
+    setProfile(nextProfile)
+    setDraft(next)
+    setDocumentId(crypto.randomUUID())
+    setEditorSelection(null)
+    setPreviewSelection(null)
+    activeDrive.current = store
+    store.rememberSession()
+    setDrive(store)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    let store
+    async function reopenWorkspace() {
+      try {
+        store = await restoreDriveSession()
+        if (!active) { store?.close(); return }
+        if (!store) return
+        const records = await readDriveDrafts(store)
+        if (!active) return
+        const owner = store.user.permissionId
+        const next = selectDriveDraft(owner, records)
+        openDriveWorkspace(store, next, loadDraft(next, owner, records[next]))
+      } catch (error) {
+        store?.close()
+        if (!active) return
+        if (error.code === 'expired') clearDriveSession()
+        setGoogleError(error.message)
+      } finally {
+        if (active) setRestoringGoogle(false)
+      }
+    }
+    reopenWorkspace()
+    return () => {
+      active = false
+      if (store && activeDrive.current !== store) store.close()
+    }
+  }, [openDriveWorkspace])
+
+  async function signIn() {
+    setSigningIn(true)
+    setGoogleError('')
+    let store
+    try {
+      store = await connectDrive()
+      const records = await readDriveDrafts(store)
+      const owner = store.user.permissionId
+      const hasGuestDraft = hasLocalDraft('blank')
+      if (hasGuestDraft && (records.existing || records.blank)) {
+        const next = selectDriveDraft(owner, records, false)
+        if (!isDriveDraft(records[next].data)) throw new Error('The saved draft uses an unsupported format.')
+        setDraftChoiceError('')
+        setDraftChoice({ store, draft: next, record: records[next] })
+        return
+      }
+      const next = selectDriveDraft(owner, records)
+      let nextProfile = loadDraft(next, owner, records[next])
+      if (!records[next] && !hasLocalDraft(next, owner) && hasGuestDraft) {
+        nextProfile = loadDraft('blank')
+        localStorage.setItem(draftStorageKey(next, owner), JSON.stringify(nextProfile))
+      }
+      openDriveWorkspace(store, next, nextProfile)
+    } catch (error) {
+      store?.close()
+      setGoogleError(error.message)
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
+  async function resolveDraftChoice(replaceDrive) {
+    const { store, draft: next, record } = draftChoice
+    const owner = store.user.permissionId
+    const key = `resume-portfolio-${next}`
+    setSigningIn(true)
+    setDraftChoiceError('')
+    try {
+      let current = record
+      if (!replaceDrive) {
+        current = await store.read(key)
+        if (!current) {
+          setDraftChoice({ store, draft: next, record: null })
+          setDraftChoiceError('The saved draft was removed. You can save your current draft instead.')
+          return
+        }
+        if (!isDriveDraft(current.data)) throw new Error('The saved draft uses an unsupported format.')
+      }
+      const selected = loadProfile({ ...(replaceDrive ? profile : current.data.profile), blankDraft: next === 'blank' })
+      const serialized = JSON.stringify(selected)
+      if (replaceDrive) current = await store.write(key, { schema: 1, profile: selected }, current)
+
+      localStorage.setItem(draftStorageKey(next, owner), serialized)
+      localStorage.setItem(`folio-active-draft:${owner}`, next)
+      await saveDraftSyncAnchor(`folio-sync:${owner}:${next}`, current, serialized, owner)
+      localStorage.removeItem(draftStorageKey('blank'))
+      openDriveWorkspace(store, next, selected)
+      setDraftChoice(null)
+    } catch (error) {
+      if (error.code === 'expired') {
+        store.close()
+        setDraftChoice(null)
+        setGoogleError(error.message)
+      } else if (error.code === 'conflict') {
+        try {
+          const latest = await store.read(key)
+          setDraftChoice({ store, draft: next, record: latest })
+          setDraftChoiceError('The saved draft changed while this prompt was open. Choose again to confirm.')
+        } catch (readError) {
+          setDraftChoiceError(readError.message)
+        }
+      } else setDraftChoiceError(error.message)
+    } finally {
+      setSigningIn(false)
+    }
+  }
+
+  function signOut() {
+    activeDrive.current?.close()
+    activeDrive.current = null
+    returnToGuest()
+    setGoogleError('')
+  }
+
+  function update(key, value) {
+    const next = { ...profile, [key]: value }
+    if (view === 'portfolio' && key !== 'resumeCompilation') next.resumeCompilation = portfolioProfile.resumeCompilation
+    return saveProfile(next)
+  }
+
+  function saveProfile(next) {
+    try {
+      localStorage.setItem(draftStorageKey(draft, account), JSON.stringify(next))
+    } catch {
+      setSaveError(true)
+      return false
+    }
+    setProfile(next)
+    setSaveError(false)
+    return true
+  }
+
+  function changeDraft(next) {
+    try {
+      localStorage.setItem(`folio-active-draft:${account}`, next)
+    } catch {
+      setSaveError(true)
+      return
+    }
+    setDraft(next)
+    setProfile(loadDraft(next, account))
+    setDocumentId(crypto.randomUUID())
+    setView('resume')
+    setSaveError(false)
+    setPreviewSelection(null)
+    setEditorSelection(null)
+  }
+
+  function rememberPortfolioSources() {
+    if (portfolioProfile !== profile && (!drive || hasLocalDraft(draft, account))) {
+      update('resumeCompilation', portfolioProfile.resumeCompilation)
+    }
+  }
+
+  function updateDetail(id, key, value) {
+    update('details', profile.details.map(item => item.id === id ? { ...item, [key]: value } : item))
+  }
+
+  return <div className="studio-shell">
+    <header className="studio-ribbon">
+      <div className="studio-brand"><span aria-hidden="true">p.</span> Folio Studio</div>
+      <div className="studio-ribbon-actions">
+        {googleClientId && (drive
+          ? <div className="google-session">
+            <span>{drive.user.displayName || drive.user.emailAddress || 'Signed in'}</span>
+            <button type="button" className="text-button" onClick={signOut}>Sign out</button>
+          </div>
+          : <button type="button" className="editor-action" onClick={signIn} disabled={!googleReady || signingIn || restoringGoogle}>
+            {restoringGoogle ? 'Restoring session…' : signingIn ? 'Signing in…' : 'Sign in'}
+          </button>)}
+        <DrivePanel key={`${draft}:${drive?.user.permissionId ?? 'local'}`} store={drive} draft={draft} profile={profile}
+          onExpired={onDriveExpired}
+          hasSavedDraft={hasLocalDraft(draft, account)}
+          onReplace={saved => {
+            const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
+            return saveProfile(next) && next
+          }}
+          onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
+        <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>
+        <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
+          getPreviewData={getPreviewData} resumeExportUrl={resumeExportUrl} uploadedPortrait={portrait?.url}
+          connectPhotoStorage={!drive && googleReady && !restoringGoogle ? signIn : null} signingIn={signingIn} sessionError={googleError} />
+      </div>
+    </header>
+    <dialog ref={draftChoiceDialog} className="publish-dialog" aria-labelledby="draft-choice-heading"
+      aria-describedby="draft-choice-description" onCancel={event => event.preventDefault()}>
+      <h2 id="draft-choice-heading">Your account already has a saved draft</h2>
+      <p id="draft-choice-description">Choose which copy to keep. Replacing the saved draft overwrites it with your current edits. Replacing the editor draft discards your current edits and opens the saved copy.</p>
+      {draftChoiceError && <p role="alert">{draftChoiceError}</p>}
+      <div className="publish-actions">
+        <button className="editor-action" type="button" disabled={signingIn || !draftChoice?.record}
+          onClick={() => resolveDraftChoice(false)}>Replace editor draft with saved copy</button>
+        <button className="text-button" type="button" disabled={signingIn}
+          onClick={() => resolveDraftChoice(true)}>Replace saved draft with current edits</button>
+      </div>
+    </dialog>
+    {googleError && <p className="google-session-error" role="alert">{googleError}</p>}
+    <main className="workspace">
+      <div className="workspace-divider">
+        <div className="view-switch" role="group" aria-label="Workspace">
+          <button type="button" aria-pressed={view === 'resume'} aria-controls="editor-panel live-preview"
+            onClick={() => setView('resume')}>Resume</button>
+          <button type="button" aria-pressed={view === 'portfolio'} aria-controls="editor-panel live-preview"
+            onClick={() => { rememberPortfolioSources(); setView('portfolio') }}>Portfolio</button>
+        </div>
+      </div>
+      <aside className="editor-panel" id="editor-panel" aria-labelledby="editor-heading">
+        <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
+
+        <div hidden={view !== 'resume'}>
+          {drive && <div className="draft-actions">
+            <select aria-label="Resume draft" value={draft} onChange={event => changeDraft(event.target.value)}>
+              <option value="existing">Existing draft</option>
+              <option value="blank">Start from scratch</option>
+            </select>
+          </div>}
+          <details className="resume-design-picker">
+            <summary>Resume templates <small>{resumeDesigns[profile.resumeDesign].label}</small></summary>
+            <fieldset className="resume-design-options" aria-label="Resume templates">
+              {Object.entries(resumeDesigns).map(([id, design]) => <label className="resume-design-option" key={id}>
+                <input type="radio" name="resume-design" value={id} checked={profile.resumeDesign === id}
+                  onChange={() => update('resumeDesign', id)} />
+                <span className={`resume-design-sample sample-${id}`} aria-hidden="true"><i /><i /><i /></span>
+                <span><strong>{design.label}</strong><small>{design.description}</small></span>
+              </label>)}
+            </fieldset>
+          </details>
+          <ResumeFormatting value={profile.formatting} onChange={value => update('formatting', value)} />
+          <div className="field-grid">
+            <label className="field full"><span>Full name</span><input value={profile.name} onChange={event => update('name', event.target.value)} /></label>
+            <label className="field"><span>Email</span><input type="email" value={profile.email} onChange={event => update('email', event.target.value)} /></label>
+            <label className="field"><span>Phone</span><input type="tel" value={profile.phone} onChange={event => update('phone', event.target.value)} /></label>
+            <label className="field full">
+              <span>LinkedIn profile <small>Required</small></span>
+              <input type="text" inputMode="url" required value={profile.linkedin}
+                placeholder="https://www.linkedin.com/in/your-name"
+                aria-invalid={!hasLinkedIn} aria-describedby="linkedin-help"
+                onChange={event => update('linkedin', event.target.value)} />
+              <small id="linkedin-help">{hasLinkedIn
+                ? 'Used for View Profile on your portfolio.'
+                : 'Enter your LinkedIn profile URL to show View Profile.'}</small>
+            </label>
+          </div>
+          <div className="personal-formatting">
+            <LocalTextFormatting label="Name formatting" value={profile.nameStyle}
+              disabled={profile.formatting.universal} onChange={value => update('nameStyle', value)} />
+            <LocalTextFormatting label="Contact formatting" value={profile.contactStyle}
+              disabled={profile.formatting.universal} onChange={value => update('contactStyle', value)} />
+          </div>
+
+          <div className="personal-details">
+            {profile.details.map((item, index) => <div className="personal-detail" role="group" aria-label={`Detail ${index + 1}`} key={item.id}>
+              <label className="field"><span>Display text</span><input value={item.value}
+                placeholder="Personal website" onChange={event => updateDetail(item.id, 'value', event.target.value)} /></label>
+              <label className="field"><span>Link (optional)</span><input type="url" value={item.url}
+                placeholder="https://…" onChange={event => updateDetail(item.id, 'url', event.target.value)} /></label>
+              <button className="text-button" type="button" onClick={() => update('details', profile.details.filter(detail => detail.id !== item.id))}>Remove</button>
+            </div>)}
+            <button className="add-entry" type="button" onClick={() => update('details', [
+              ...profile.details, { id: crypto.randomUUID(), value: '', url: '' },
+            ])}>+ Add details</button>
+          </div>
+
+          <ResumeEditor key={draft} blocks={profile.blocks} styles={profile.headingStyles}
+            universal={profile.formatting.universal} projectSection={profile.resumeConnections.projects}
+            matchedProjects={profile.resumeCompilation?.projects}
+            onChange={blocks => update('blocks', blocks)} onStyleChange={styles => update('headingStyles', styles)} />
+        </div>
+
+        <div hidden={view !== 'portfolio'}>
+          {portfolioProfile.resumeCompilation && <div className="draft-actions">
+            <a className="editor-action" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
+              onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>
+          </div>}
+          <details className="resume-design-picker">
+            <summary>Portfolio templates <small>{templateLabel}</small></summary>
+            <fieldset className="resume-design-options" aria-label="Portfolio templates">
+              {Object.entries(portfolioTemplates).map(([id, template]) => <label className="resume-design-option" key={id}>
+                <input type="radio" name="portfolio-template" value={id} checked={portfolioTemplate === id}
+                  onChange={() => update('portfolioTemplate', id)} />
+                <strong>{template.label}</strong>
+              </label>)}
+            </fieldset>
+          </details>
+          {portfolioProfile.resumeCompilation ? <PortfolioEditor key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile} update={update}
+            photoStorage={{ store: drive, draft, portrait, onExpired: onDriveExpired }}
+            selection={editorSelection} onSelect={key => setPreviewSelection({ key })} />
+            : <p className="compile-message">Add your name and some resume content to start your portfolio.</p>}
+        </div>
+      </aside>
+
+      <section className="preview-panel" id="live-preview" aria-label={view === 'resume' ? 'Live resume preview' : 'Live portfolio preview'}>
+        <div className="preview-toolbar"><span className="live-label"><span className="live-dot" /> LIVE PREVIEW</span></div>
+        <div className="preview-canvas">
+          {view === 'resume'
+            ? <ResumeFrame key={draft} profile={profile} />
+            : portfolioProfile.resumeCompilation
+              ? <PortfolioFrame key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile}
+                previewUrl={previewUrl} getPreviewData={getPreviewData} selection={previewSelection} resumeExportUrl={resumeExportUrl}
+                uploadedPortrait={portrait?.url}
+                onSelect={key => setEditorSelection({ key })} />
+              : <p className="compile-preview-empty">Your portfolio preview will appear after you add resume content.</p>}
+        </div>
+      </section>
+    </main>
+    <footer className="app-footer"><span role="status">{saveError ? 'Could not save this change' : 'Draft saved locally'}</span></footer>
+  </div>
+}
+
+export default App

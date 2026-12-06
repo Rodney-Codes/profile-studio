@@ -1,0 +1,60 @@
+# Folio Studio
+
+A local product prototype for shaping one professional profile into a resume and portfolio. This project is independent of the `personal-info` repository and has no remote configured.
+
+## Current prototype
+
+- Edit the resume's contact details, headings, and body text, and drag sections to reorder them.
+- Preview your resume and connect its sections to the portfolio template.
+- Switch between light and dark mode inside the portfolio preview.
+- Start with a blank draft and sign in to open your saved drafts.
+
+Choose **Start from scratch** in the resume editor to open a separate blank draft. Add your name and resume content, then open **Portfolio** to match resume sections automatically. Once a section is matched, its connection survives edits to the heading. Review or override the sources in each portfolio section.
+
+Click an editable element in the portfolio preview to open and focus its editor control. Click an editor field or section heading to bring its preview into view.
+
+**Preview Portfolio** opens the current draft at full browser width in a separate tab. It updates while the editor stays open.
+
+**Publish Portfolio Website** can prepare a ZIP or deploy the files to your GitHub Pages repository. Include a local PDF or link to an individual Google Drive PDF shared with visitors.
+
+## Run locally
+
+```sh
+npm install
+npm run dev
+```
+
+**Export Resume** opens a print-ready copy of your current draft. Choose **Print / Save as PDF** to save it on your device. A published portfolio can serve the one PDF included in its site ZIP.
+
+## Connect your accounts
+
+Copy **.env.example** to **.env.local** and set the real editor URL for `FOLIO_PUBLIC_ORIGIN`. Use that exact URL in the browser and in the provider settings. Restart after changing development settings. Rebuild after changing the Google client ID for a hosted build.
+
+### Google Drive
+
+1. In Google Cloud, enable the Google Drive API and create an OAuth client with type **Web application**.
+2. Add the editor origin to **Authorized JavaScript origins**. For the default local setup, use `http://127.0.0.1:5173`. Add your Google account as a test user if the OAuth app is in testing.
+3. Put the web client ID in `VITE_GOOGLE_CLIENT_ID`. Use **Sign in** in the top bar to connect to Google Drive. Google may show a consent screen for `drive.file`. Folio Studio uses that permission to sync drafts, resume versions, and profile photos in its own folder. Signing out ends the in-browser session.
+4. Open **Resume versions** and click **Save Version** to generate the PDF in the browser and save it directly to Drive with its editable resume. The private history keeps up to five versions. **Restore** changes the editor’s resume and leaves the published website alone until you publish again.
+5. To upload a profile photo, open **Portfolio → Intro → Profile photo** and select **Upload photo to Google Drive**. The private Drive copy stays in the Folio Studio folder. A ZIP or published site embeds a public copy of the selected photo so visitors can see it without signing in.
+
+### GitHub Pages
+
+1. Register a GitHub App for Folio Studio. Set its user authorization callback to `<editor origin>/api/github/callback`, and disable webhooks for this integration.
+2. Grant repository **Administration**, **Contents**, **Workflows**, **Pages**, and **Actions** read/write permissions. Keep the app private while testing on your own account. Set its slug, client ID, and client secret in the server configuration above.
+3. In the Publish dialog select **GitHub Pages**. Install the GitHub App to the test account and connect GitHub. Choose a fresh portfolio repository name. Folio Studio creates a public repository and checks ownership and its management marker before later updates.
+4. **Publish to GitHub Pages** commits the site files, starts the Pages workflow, and shows **Live** when GitHub reports success. Since the repository is public, include only content you intend to publish.
+
+## Host the editor
+
+Use Node.js 22.13 or newer for the built editor:
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Set `PORT` to the port assigned by the host. Set `FOLIO_PUBLIC_ORIGIN` to the HTTPS URL and use the host’s secret settings for the GitHub client secret. The editor’s GitHub session is held in process memory and expires after 45 minutes or on restart. Drafts and PDF history live in the user’s Drive.
+
+The Node server responds to `GET /healthz` with `204 No Content`. Use it for host health checks or external uptime monitoring.
