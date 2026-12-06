@@ -15,7 +15,7 @@ Click an editable element in the portfolio preview to open and focus its editor 
 
 **Preview Portfolio** opens the current draft at full browser width in a separate tab. It updates while the editor stays open.
 
-**Publish Portfolio Website** can prepare a ZIP or deploy the files to your GitHub Pages repository. Include a local PDF or link to an individual Google Drive PDF shared with visitors.
+**Publish Portfolio Website** can prepare a ZIP or deploy to GitHub Pages or Cloudflare Pages. Include a local PDF or link to an individual Google Drive PDF shared with visitors.
 
 ## Run locally
 
@@ -45,6 +45,13 @@ Copy **.env.example** to **.env.local** and set the real editor URL for `FOLIO_P
 3. In the Publish dialog select **GitHub Pages**. Install the GitHub App to the test account and connect GitHub. Choose a fresh portfolio repository name. Folio Studio creates a public repository and checks ownership and its management marker before later updates.
 4. **Publish to GitHub Pages** commits the site files, starts the Pages workflow, and shows **Live** when GitHub reports success. Since the repository is public, include only content you intend to publish.
 
+### Cloudflare Pages
+
+1. In Cloudflare, open **Manage Account → OAuth clients** and register an authorization-code client with the `client_secret_post` token authentication method. Add `<editor origin>/api/cloudflare/callback` as a redirect URL. For local testing the default is `http://127.0.0.1:5173/api/cloudflare/callback`.
+2. Select **Pages → Edit** and **Account Settings → Read** in the Cloudflare client. Folio Studio requests `page.write` and `account-settings.read` during authorization. Set `CLOUDFLARE_OAUTH_CLIENT_ID` and `CLOUDFLARE_OAUTH_CLIENT_SECRET` in `.env.local` or your host's server environment and restart the editor.
+3. Open **Publish Portfolio Website → Cloudflare Pages → Publish directly → Connect Cloudflare**. Authorize your account, enter a project name, and click **Publish to Cloudflare Pages**. Publish to the same project name for updates. Folio Studio remembers the project per browser, account, and draft.
+4. For public use, verify a domain you control and make the OAuth client public. A private client works for members of its Cloudflare account. **Upload a ZIP manually** is available under Cloudflare Pages without configuring OAuth in Folio Studio.
+
 ## Host the editor
 
 Use Node.js 22.13 or newer for the built editor:
@@ -55,6 +62,6 @@ npm run build
 npm start
 ```
 
-Set `PORT` to the port assigned by the host. Set `FOLIO_PUBLIC_ORIGIN` to the HTTPS URL and use the host’s secret settings for the GitHub client secret. The editor’s GitHub session is held in process memory and expires after 45 minutes or on restart. Drafts and PDF history live in the user’s Drive.
+Set `PORT` to the port assigned by the host. Set `FOLIO_PUBLIC_ORIGIN` to the HTTPS URL and use the host’s secret settings for the GitHub and Cloudflare client secrets. Publishing sessions are held in process memory and expire after at most 45 minutes or on restart. Drafts and PDF history live in the user’s Drive.
 
 The Node server responds to `GET /healthz` with `204 No Content`. Use it for host health checks or external uptime monitoring.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { publicHttpUrl } from './publicHttpUrl'
+import { useCloudflarePublishing } from './cloudflarePublishing'
 import { deploymentStatus, githubRequest, submitGithubPublish } from './githubPublishing'
 
 export default function PublishPortfolio({ draft, profile, getPreviewData, resumeExportUrl, uploadedPortrait, connectPhotoStorage, signingIn, sessionError }) {
@@ -11,11 +12,20 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
   const [exporting, setExporting] = useState(false)
   const [exported, setExported] = useState(false)
   const [destination, setDestination] = useState('zip')
+  const [cloudflareMethod, setCloudflareMethod] = useState('direct')
   const [github, setGithub] = useState(null)
   const [connectionId] = useState(() => crypto.randomUUID())
   const [authorizing, setAuthorizing] = useState(false)
   const [repo, setRepo] = useState('folio-portfolio')
   const [deployment, setDeployment] = useState(null)
+  const cloudflare = useCloudflarePublishing({ active: destination === 'cloudflare', connectionId, draft })
+  const finishCloudflareConnection = cloudflare.finish
+  const isCloudflare = destination === 'cloudflare'
+  const cloudflareSetupRequired = cloudflare.session?.enabled === false
+  const manualCloudflare = isCloudflare && (cloudflareMethod === 'manual' || cloudflareSetupRequired)
+  const directCloudflare = isCloudflare && !manualCloudflare
+  const publishLabel = destination === 'github' ? 'Publish to GitHub Pages'
+    : directCloudflare ? 'Publish to Cloudflare Pages' : 'Download website ZIP'
   const photo = profile.portfolioHero.photo
   const needsPhoto = photo.source === 'drive' && !uploadedPortrait
 
@@ -61,6 +71,20 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
   }, [loadGithubSession])
 
   useEffect(() => {
+    const url = new URL(location.href)
+    const callback = url.searchParams.get('cloudflare')
+    if (!callback) return
+    url.searchParams.delete('cloudflare')
+    history.replaceState(null, '', url)
+    if (!dialog.current.open) dialog.current.showModal()
+    void Promise.resolve().then(() => {
+      setDestination('cloudflare')
+      setCloudflareMethod('direct')
+      return finishCloudflareConnection(callback)
+    })
+  }, [finishCloudflareConnection])
+
+  useEffect(() => {
     if (!github?.login || !deployment?.repo) return
     try {
       localStorage.setItem(`folio-publish:${github.login}:${draft}`, JSON.stringify({ repo: deployment.repo, deployment }))
@@ -103,6 +127,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
 
   async function exportWebsite(event) {
     event.preventDefault()
+    if (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing')) return
     setError('')
     setExported(false)
     const driveUrl = source === 'drive' ? publicHttpUrl(link) : ''
@@ -118,10 +143,15 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
     try {
       const { buildPortfolioWebsite, downloadPortfolioWebsite } = await import('./exportPortfolioWebsite')
       const files = await buildPortfolioWebsite(getPreviewData(profile, uploadedPortrait), { pdf: source === 'pdf' ? pdf : null, driveUrl })
+      if (isCloudflare && Object.values(files).some(file => file.byteLength > 25 * 1024 * 1024)) {
+        throw new Error('Cloudflare Pages accepts files up to 25 MiB. Reduce the size of the included photo or PDF, then try again.')
+      }
       if (destination === 'github') {
         setDeployment(null)
         const result = await submitGithubPublish(repo.trim(), files)
         setDeployment({ ...result, state: 'publishing', started: Date.now() })
+      } else if (directCloudflare) {
+        await cloudflare.publish(files)
       } else {
         downloadPortfolioWebsite(files)
         setExported(true)
@@ -137,14 +167,58 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
     <button type="button" className="editor-action" onClick={() => dialog.current.showModal()}>Publish Portfolio Website</button>
     <dialog ref={dialog} className="publish-dialog" aria-labelledby="publish-heading">
       <h2 id="publish-heading">Publish Portfolio Website</h2>
-      <p>Publish to your own GitHub Pages site or download the static website files.</p>
+      <p>Publish with GitHub Pages or Cloudflare Pages, or download the website files.</p>
       {profile.resumeCompilation ? <form onSubmit={exportWebsite}>
         <label className="field"><span>Destination</span>
-          <select value={destination} onChange={event => chooseDestination(event.target.value)}>
+          <select value={destination} disabled={exporting} onChange={event => chooseDestination(event.target.value)}>
             <option value="zip">Download website ZIP</option>
             <option value="github">GitHub Pages</option>
+            <option value="cloudflare">Cloudflare Pages</option>
           </select>
         </label>
+        {isCloudflare && <label className="field"><span>Publish method</span>
+          <select value={manualCloudflare ? 'manual' : 'direct'} disabled={exporting} onChange={event => {
+            setCloudflareMethod(event.target.value)
+            setExported(false)
+            setError('')
+          }}>
+            <option value="direct" disabled={cloudflareSetupRequired}>Publish directly</option>
+            <option value="manual">Upload a ZIP manually</option>
+          </select>
+          {cloudflareSetupRequired && <small>Direct publishing requires a Cloudflare OAuth client for Folio Studio.</small>}
+        </label>}
+        {manualCloudflare && <p>Download the ZIP and upload it to your Cloudflare Pages project. For updates, use the same project to keep your website address.</p>}
+        {directCloudflare && <>
+          {!cloudflare.session && !cloudflare.error && <p role="status">Checking Cloudflare connection…</p>}
+          {!cloudflare.session && cloudflare.error && <button type="button" className="text-button" onClick={cloudflare.checkConnection}>Check connection</button>}
+          {cloudflare.session?.enabled && !cloudflare.account && <div className="publish-actions">
+            <a className="editor-action" href={cloudflare.loginUrl} target="_blank" rel="noopener"
+              onClick={cloudflare.startConnection}>Connect Cloudflare</a>
+            {cloudflare.connecting && <button type="button" className="text-button" onClick={cloudflare.checkConnection}>Check connection</button>}
+          </div>}
+          {cloudflare.connecting && <p role="status">Sign in or create an account on Cloudflare, then approve access and return here.</p>}
+          {cloudflare.account && <>
+            <label className="field"><span>Cloudflare account</span>
+              <select value={cloudflare.account} onChange={event => cloudflare.chooseAccount(event.target.value)} disabled={exporting || cloudflare.deployment?.state === 'publishing'}>
+                {cloudflare.session.accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+              </select>
+            </label>
+            <button type="button" className="text-button" disabled={exporting} onClick={cloudflare.disconnect}>Disconnect Cloudflare</button>
+            <label className="field"><span>Portfolio project name</span>
+              <input required maxLength={58} pattern="[a-z0-9](?:[a-z0-9\-]{0,56}[a-z0-9])?"
+                value={cloudflare.project} onChange={event => cloudflare.setProject(event.target.value)}
+                disabled={exporting || cloudflare.deployment?.state === 'publishing'} />
+              <small>Use a new name to create a site, or reuse your Folio Studio project name to update it at the same address.</small>
+            </label>
+          </>}
+          {cloudflare.error && <p role="alert">{cloudflare.error}</p>}
+          {cloudflare.deployment && <div className="publish-actions" role="status">
+            {cloudflare.deployment.state === 'publishing' && <span>Publishing on Cloudflare Pages…</span>}
+            {cloudflare.deployment.state === 'live' && <span>Live {cloudflare.deployment.url && <a href={cloudflare.deployment.url} target="_blank" rel="noopener">Open website ↗</a>}</span>}
+            {cloudflare.deployment.state === 'failed' && <span>Deployment failed.</span>}
+            {cloudflare.deployment.state === 'pending' && <button type="button" className="text-button" onClick={cloudflare.retryStatus}>Check deployment again</button>}
+          </div>}
+        </>}
         {destination === 'github' && <>
           {github?.enabled ? <div className="publish-actions">
             {github.login ? <button className="text-button" type="button" disabled={exporting}
@@ -196,7 +270,13 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
           {sessionError && <p role="alert">{sessionError}</p>}
         </div>}
         {error && <p role="alert">{error}</p>}
-        {exported && <p role="status">Website ZIP ready. Unzip it to get the files for your host.</p>}
+        {exported && (manualCloudflare ? <>
+          <p role="status">Website ZIP ready. Upload the ZIP directly to Cloudflare Pages.</p>
+          <div className="publish-actions">
+            <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener">Open Cloudflare dashboard ↗</a>
+            <a href="https://developers.cloudflare.com/pages/get-started/direct-upload/#drag-and-drop" target="_blank" rel="noopener">Cloudflare upload steps ↗</a>
+          </div>
+        </> : <p role="status">Website ZIP ready. Unzip it to get the files for your host.</p>)}
         {destination === 'github' && deployment && <div className="publish-actions" role="status">
           {deployment.state === 'live' && <span>Live · <a href={deployment.url} target="_blank" rel="noopener">Open website</a></span>}
           {deployment.state === 'publishing' && <span>Publishing on GitHub Pages…</span>}
@@ -208,10 +288,12 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
           {deployment.runUrl && <a href={deployment.runUrl} target="_blank" rel="noopener">View Actions run</a>}
         </div>}
         <div className="publish-actions">
-          <button className="editor-action" type="submit" disabled={exporting || (source === 'pdf' && !pdf)
-            || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))}>
-            {exporting ? 'Preparing website…' : destination === 'github' ? 'Publish to GitHub Pages' : 'Download website ZIP'}
-          </button>
+          {(!directCloudflare || cloudflare.account) && <button className="editor-action" type="submit"
+            disabled={exporting || (source === 'pdf' && !pdf)
+              || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))
+              || (directCloudflare && cloudflare.deployment?.state === 'publishing')}>
+            {exporting ? 'Preparing website…' : publishLabel}
+          </button>}
           <button className="text-button" type="button" onClick={() => dialog.current.close()}>Close</button>
         </div>
       </form> : <>

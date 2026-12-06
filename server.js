@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import sirv from 'sirv'
 import { createGithubRoutes } from './githubRoutes.js'
+import { createCloudflareRoutes } from './cloudflareRoutes.js'
 
 const directory = fileURLToPath(new URL('./dist/', import.meta.url))
 if (!existsSync(new URL('./dist/index.html', import.meta.url))) {
@@ -11,6 +12,7 @@ if (!existsSync(new URL('./dist/index.html', import.meta.url))) {
 } else {
   const staticFiles = sirv(directory, { etag: true })
   const githubRoutes = createGithubRoutes(process.env)
+  const cloudflareRoutes = createCloudflareRoutes(process.env)
   const port = Number(process.env.PORT || 5173)
   createServer((request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff')
@@ -19,9 +21,9 @@ if (!existsSync(new URL('./dist/index.html', import.meta.url))) {
       response.end()
       return
     }
-    void githubRoutes(request, response, () => staticFiles(request, response, () => {
+    void githubRoutes(request, response, () => cloudflareRoutes(request, response, () => staticFiles(request, response, () => {
       response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
       response.end('Page not found.')
-    }))
+    })))
   }).listen(port, () => console.log(`Folio Studio is listening on port ${port}.`))
 }

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { githubClient, githubPublishStatus, publishToGithub } from './githubPublisher.js'
+import { readPublishRequest, requestError } from './publishingHttp.js'
 
 const sessionCookie = 'folio_github_session'
 const oauthCookie = 'folio_github_oauth'
@@ -42,25 +43,6 @@ function finishConnectionWindow(response, id, error) {
       channel.close();
       window.close();
     </script></html>`)
-}
-
-function requestError(status, message) {
-  return Object.assign(new Error(message), { status })
-}
-
-async function readJson(request) {
-  if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
-    throw requestError(415, 'Expected a website export.')
-  }
-  const parts = []
-  let size = 0
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length
-    if (size > maxPayload) throw requestError(413, 'The website package is too large. Choose a smaller resume or photo.')
-    parts.push(chunk)
-  }
-  try { return JSON.parse(Buffer.concat(parts).toString('utf8')) }
-  catch { throw requestError(400, 'The website export could not be read.') }
 }
 
 function validateWebsite(body) {
@@ -173,7 +155,7 @@ export function createGithubRoutes(env) {
         if (session.publishing) throw requestError(409, 'A portfolio publish is already in progress.')
         session.publishing = true
         try {
-          const body = await readJson(request)
+          const body = await readPublishRequest(request, maxPayload)
           validateWebsite(body)
           const result = await publishToGithub(session.github, session.user, body.repo, body.files)
           return json(response, 202, result)

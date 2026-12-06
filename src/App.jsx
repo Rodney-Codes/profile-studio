@@ -273,7 +273,7 @@ function App() {
   return <div className="studio-shell">
     <header className="studio-ribbon">
       <div className="studio-brand"><span aria-hidden="true">p.</span> Folio Studio</div>
-      <div className="studio-ribbon-actions">
+      <div className="studio-account">
         {googleClientId && (drive
           ? <div className="google-session">
             <span>{drive.user.displayName || drive.user.emailAddress || 'Signed in'}</span>
@@ -282,18 +282,6 @@ function App() {
           : <button type="button" className="editor-action" onClick={signIn} disabled={!googleReady || signingIn || restoringGoogle}>
             {restoringGoogle ? 'Restoring session…' : signingIn ? 'Signing in…' : 'Sign in'}
           </button>)}
-        <DrivePanel key={`${draft}:${drive?.user.permissionId ?? 'local'}`} store={drive} draft={draft} profile={profile}
-          onExpired={onDriveExpired}
-          hasSavedDraft={hasLocalDraft(draft, account)}
-          onReplace={saved => {
-            const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
-            return saveProfile(next) && next
-          }}
-          onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
-        <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>
-        <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
-          getPreviewData={getPreviewData} resumeExportUrl={resumeExportUrl} uploadedPortrait={portrait?.url}
-          connectPhotoStorage={!drive && googleReady && !restoringGoogle ? signIn : null} signingIn={signingIn} sessionError={googleError} />
       </div>
     </header>
     <dialog ref={draftChoiceDialog} className="publish-dialog" aria-labelledby="draft-choice-heading"
@@ -322,6 +310,17 @@ function App() {
         <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
 
         <div hidden={view !== 'resume'}>
+          <div className="draft-actions">
+            <DrivePanel key={`${draft}:${drive?.user.permissionId ?? 'local'}`} store={drive} draft={draft} profile={profile}
+              onExpired={onDriveExpired}
+              hasSavedDraft={hasLocalDraft(draft, account)}
+              onReplace={saved => {
+                const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
+                return saveProfile(next) && next
+              }}
+              onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
+            <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>
+          </div>
           {drive && <div className="draft-actions">
             <select aria-label="Resume draft" value={draft} onChange={event => changeDraft(event.target.value)}>
               <option value="existing">Existing draft</option>
@@ -382,10 +381,13 @@ function App() {
         </div>
 
         <div hidden={view !== 'portfolio'}>
-          {portfolioProfile.resumeCompilation && <div className="draft-actions">
-            <a className="editor-action" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
-              onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>
-          </div>}
+          <div className="draft-actions">
+            {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
+              onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
+            <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
+              getPreviewData={getPreviewData} resumeExportUrl={resumeExportUrl} uploadedPortrait={portrait?.url}
+              connectPhotoStorage={!drive && googleReady && !restoringGoogle ? signIn : null} signingIn={signingIn} sessionError={googleError} />
+          </div>
           <details className="resume-design-picker">
             <summary>Portfolio templates <small>{templateLabel}</small></summary>
             <fieldset className="resume-design-options" aria-label="Portfolio templates">
