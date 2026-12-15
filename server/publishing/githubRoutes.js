@@ -75,7 +75,7 @@ export function createGithubRoutes(env) {
     const route = url.pathname.slice('/api/github/'.length)
     const returnToStudio = (error, connectionId) => {
       if (connectionId) return finishConnectionWindow(response, connectionId, error)
-      response.writeHead(303, { Location: `/?view=portfolio&github=${error ? 'error' : 'connected'}`, 'Cache-Control': 'no-store' })
+      response.writeHead(303, { Location: `/portfolio?github=${error ? 'error' : 'connected'}`, 'Cache-Control': 'no-store' })
       response.end()
     }
 

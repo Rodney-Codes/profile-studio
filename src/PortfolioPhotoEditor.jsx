@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { publicHttpUrl } from './publicHttpUrl'
 import { portfolioTarget } from './portfolioNavigation'
 import { prepareDrivePortrait } from './drivePortrait'
-import { photoSize } from './portfolioHero'
+import { photoPlacement, photoSize } from './portfolioHero'
 
 export default function PortfolioPhotoEditor({ photo, onChange, store, draft, portrait, onExpired }) {
   const [processing, setProcessing] = useState(false)
@@ -146,6 +146,23 @@ export default function PortfolioPhotoEditor({ photo, onChange, store, draft, po
         <button className="text-button" type="button" disabled={processing ||
           (photo.width ?? photoSize.default) === photoSize.default && (photo.height ?? photoSize.default) === photoSize.default}
           onClick={() => change({ ...photo, width: undefined, height: undefined })}>Reset photo size</button>
+      </fieldset>}
+      {hasPhoto && <fieldset className="portrait-size" disabled={processing}>
+        <legend>Photo position and rotation</legend>
+        {Object.entries(photoPlacement).map(([key, range]) => {
+          const value = photo[key] ?? range.default
+          const display = `${value}${range.unit}`
+          return <label className="field" key={key}>
+            <span className="portrait-size-label"><span>{range.label}</span><span aria-hidden="true">{display}</span></span>
+            <input type="range" min={range.min} max={range.max} value={value} aria-valuetext={display}
+              onChange={event => change({ ...photo, [key]: event.target.valueAsNumber })} />
+          </label>
+        })}
+        <button className="text-button" type="button" disabled={Object.entries(photoPlacement).every(
+          ([key, range]) => (photo[key] ?? range.default) === range.default,
+        )} onClick={() => change({ ...photo, offsetX: undefined, offsetY: undefined, rotation: undefined })}>
+          Reset position and rotation
+        </button>
       </fieldset>}
       {error && <p className="hero-photo-error" role="alert">{error}</p>}
     </div>

@@ -1,13 +1,13 @@
 # Folio Studio
 
-A local product prototype for shaping one professional profile into a resume and portfolio. This project is independent of the `personal-info` repository and has no remote configured.
+Folio Studio is an open-source editor for building a resume and portfolio from one professional profile.
 
-## Current prototype
+## What you can do
 
 - Edit the resume's contact details, headings, and body text, and drag sections to reorder them.
 - Preview your resume and connect its sections to the portfolio template.
 - Switch between light and dark mode inside the portfolio preview.
-- Start with a blank draft and sign in to open your saved drafts.
+- Sign in to create a workspace or open your saved drafts.
 
 Choose **Start from scratch** in the resume editor to open a separate blank draft. Add your name and resume content, then open **Portfolio** to match resume sections automatically. Once a section is matched, its connection survives edits to the heading. Review or override the sources in each portfolio section.
 
@@ -26,6 +26,13 @@ npm run dev
 
 **Export Resume** opens a print-ready copy of your current draft. Choose **Print / Save as PDF** to save it on your device. A published portfolio can serve the one PDF included in its site ZIP.
 
+## Repository layout
+
+- `src/` contains the editor, templates, and browser-side integrations.
+- `pages/` contains the secondary HTML entry points for portfolio previews and resume exports. The main Vite entry point is `index.html`.
+- `server/` contains the production HTTP server and publishing APIs.
+- `build/` contains the Vite plugin that bundles the static portfolio for export and publishing.
+
 ## Connect your accounts
 
 Copy **.env.example** to **.env.local** and set the real editor URL for `FOLIO_PUBLIC_ORIGIN`. Use that exact URL in the browser and in the provider settings. Restart after changing development settings. Rebuild after changing the Google client ID for a hosted build.
@@ -34,7 +41,7 @@ Copy **.env.example** to **.env.local** and set the real editor URL for `FOLIO_P
 
 1. In Google Cloud, enable the Google Drive API and create an OAuth client with type **Web application**.
 2. Add the editor origin to **Authorized JavaScript origins**. For the default local setup, use `http://127.0.0.1:5173`. Add your Google account as a test user if the OAuth app is in testing.
-3. Put the web client ID in `VITE_GOOGLE_CLIENT_ID`. Use **Sign in** in the top bar to connect to Google Drive. Google may show a consent screen for `drive.file`. Folio Studio uses that permission to sync drafts, resume versions, and profile photos in its own folder. Signing out ends the in-browser session.
+3. Put the web client ID in `VITE_GOOGLE_CLIENT_ID`. Use **Continue with Google** to sign in and connect to Google Drive. Google may show a consent screen for `drive.file`. Folio Studio uses that permission to sync drafts, resume versions, and profile photos in its own folder. Signing out ends the in-browser session.
 4. Open **Resume versions** and click **Save Version** to generate the PDF in the browser and save it directly to Drive with its editable resume. The private history keeps up to five versions. **Restore** changes the editor’s resume and leaves the published website alone until you publish again.
 5. To upload a profile photo, open **Portfolio → Intro → Profile photo** and select **Upload photo to Google Drive**. The private Drive copy stays in the Folio Studio folder. A ZIP or published site embeds a public copy of the selected photo so visitors can see it without signing in.
 
@@ -51,6 +58,18 @@ Copy **.env.example** to **.env.local** and set the real editor URL for `FOLIO_P
 2. Select **Pages → Edit** and **Account Settings → Read** in the Cloudflare client. Folio Studio requests `page.write` and `account-settings.read` during authorization. Set `CLOUDFLARE_OAUTH_CLIENT_ID` and `CLOUDFLARE_OAUTH_CLIENT_SECRET` in `.env.local` or your host's server environment and restart the editor.
 3. Open **Publish Portfolio Website → Cloudflare Pages → Publish directly → Connect Cloudflare**. Authorize your account, enter a project name, and click **Publish to Cloudflare Pages**. Publish to the same project name for updates. Folio Studio remembers the project per browser, account, and draft.
 4. For public use, verify a domain you control and make the OAuth client public. A private client works for members of its Cloudflare account. **Upload a ZIP manually** is available under Cloudflare Pages without configuring OAuth in Folio Studio.
+
+## Regression tests
+
+```sh
+npm test
+npx playwright install chromium
+npm run test:browser
+```
+
+The browser suite builds and starts the production server on port 5190. It uses simulated Google and Drive responses and stub publishing accounts, so it needs no credentials or live deployments. The Node tests check resume matching and formatting along with the requests sent to GitHub and Cloudflare. The browser tests cover the editor, document previews, Drive sync and version history, photo controls, and publishing.
+
+GitHub Actions runs lint and both suites on pull requests and pushes to `main`. When intentionally changing or removing a feature, update or remove the corresponding test in the same change. Before a release that changes provider setup, verify the live OAuth and publishing flow separately.
 
 ## Host the editor
 

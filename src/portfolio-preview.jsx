@@ -4,6 +4,7 @@ import Format2 from './imported/format2/upstream/App'
 import { findPortfolioTarget, highlightPortfolioTarget, portfolioTargetSelector } from './portfolioNavigation'
 import { portfolioData } from './templates'
 import { editorDocumentChannel, editorDocumentId } from './editorDocumentChannel'
+import { editorPaths } from './studioPaths.js'
 
 export function EmbeddedPreview() {
   const [preview, setPreview] = useState(null)
@@ -74,7 +75,7 @@ export function StandalonePreview() {
       ? <Format2 data={portfolioData(preview.profile, preview.uploadedPortrait)} resumeLink={{ href: preview.resumeExportUrl, label: 'Export Resume' }} />
       : <main id="main" className="app-loading">
         <p>Open Preview Portfolio from a draft in the editor.</p>
-        <a href="./?view=portfolio">Go to the portfolio editor</a>
+        <a href={editorPaths.portfolio}>Go to the portfolio editor</a>
       </main>}
   </div>
 }

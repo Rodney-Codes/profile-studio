@@ -3,7 +3,7 @@ import { publicHttpUrl } from './publicHttpUrl'
 import { useCloudflarePublishing } from './cloudflarePublishing'
 import { deploymentStatus, githubRequest, submitGithubPublish } from './githubPublishing'
 
-export default function PublishPortfolio({ draft, profile, getPreviewData, resumeExportUrl, uploadedPortrait, connectPhotoStorage, signingIn, sessionError }) {
+export default function PublishPortfolio({ draft, profile, getPreviewData, resumeExportUrl, uploadedPortrait }) {
   const dialog = useRef(null)
   const [source, setSource] = useState('none')
   const [pdf, setPdf] = useState(null)
@@ -265,10 +265,6 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
           <small id="publish-drive-help">Set this PDF to Anyone with the link in Google Drive.</small>
         </div>}
         <p>The website and any included photo or resume will be public when uploaded to a public host.</p>
-        {needsPhoto && connectPhotoStorage && <div className="publish-actions">
-          <button className="editor-action" type="button" disabled={signingIn} onClick={connectPhotoStorage}>Connect to Google Drive</button>
-          {sessionError && <p role="alert">{sessionError}</p>}
-        </div>}
         {error && <p role="alert">{error}</p>}
         {exported && (manualCloudflare ? <>
           <p role="status">Website ZIP ready. Upload the ZIP directly to Cloudflare Pages.</p>

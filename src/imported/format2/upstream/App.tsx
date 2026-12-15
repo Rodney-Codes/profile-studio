@@ -97,8 +97,9 @@ function renderInlineBold(text: string) {
   });
 }
 
-function ProfilePortrait({ src, alt, initials, width = 100, height = 100, cutout }: {
-  src: string; alt: string; initials: string; width?: number; height?: number; cutout?: boolean;
+function ProfilePortrait({ src, alt, initials, width = 100, height = 100, offsetX = 0, offsetY = 0, rotation = 0, cutout }: {
+  src: string; alt: string; initials: string; width?: number; height?: number;
+  offsetX?: number; offsetY?: number; rotation?: number; cutout?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   const clipId = React.useId();
@@ -107,14 +108,17 @@ function ProfilePortrait({ src, alt, initials, width = 100, height = 100, cutout
       {initials}
     </span>;
   }
-  const image = <img
-    src={src}
-    alt={alt}
-    referrerPolicy="no-referrer"
-    className={`absolute inset-0 h-full w-full ${cutout ? 'object-contain object-bottom' : 'object-cover object-center'}`}
-    style={{ transform: `scale(${width / 100}, ${height / 100})`, transformOrigin: cutout ? 'center bottom' : 'center' }}
-    onError={() => setFailed(true)}
-  />;
+  const image = <div className="absolute inset-0"
+    style={{ transform: `translate(${offsetX}%, ${offsetY}%) rotate(${rotation}deg)` }}>
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      className={`absolute inset-0 h-full w-full ${cutout ? 'object-contain object-bottom' : 'object-cover object-center'}`}
+      style={{ transform: `scale(${width / 100}, ${height / 100})`, transformOrigin: cutout ? 'center bottom' : 'center' }}
+      onError={() => setFailed(true)}
+    />
+  </div>;
   if (!cutout) return <div className="absolute inset-0 overflow-hidden rounded-full">{image}</div>;
 
   return <>
@@ -538,7 +542,8 @@ const App: React.FC<{
               <div {...previewTarget('intro/photo/source')} aria-label="Profile photo" className="relative z-10 w-80 h-80 md:w-96 md:h-96 rounded-full bg-white p-2 shadow-2xl transform transition-all duration-500 group-hover:scale-105">
                 <div className="w-full h-full rounded-full border-4 border-slate-100 relative">
                   <ProfilePortrait key={hero.photoUrl} src={hero.photoUrl} alt={profilePhotoAlt} initials={logoInitials}
-                    width={hero.photoWidth} height={hero.photoHeight} cutout={hero.photoIsCutout} />
+                    width={hero.photoWidth} height={hero.photoHeight} offsetX={hero.photoOffsetX} offsetY={hero.photoOffsetY}
+                    rotation={hero.photoRotation} cutout={hero.photoIsCutout} />
                   {/* Subtle overlay gradient on hover only */}
                   <div className="absolute inset-0 bg-gradient-to-t from-blue-900/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 rounded-full pointer-events-none"></div>
                 </div>

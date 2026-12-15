@@ -143,6 +143,7 @@ async function createDriveStorage({ token, expiresAt }) {
 
   return {
     user,
+    expiresAt,
     close: () => session.abort(),
     rememberSession() {
       if (!(expiresAt > Date.now())) return

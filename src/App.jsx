@@ -17,9 +17,10 @@ import { numberTemplates } from './numberTemplates'
 import { clearDriveSession, connectDrive, googleClientId, hasDriveSession, loadGoogleIdentity, restoreDriveSession } from './driveStorage'
 import { useDrivePortrait } from './drivePortrait'
 import { editorDocumentChannel } from './editorDocumentChannel'
+import { editorPaths, portfolioPreviewPath, resumeExportPath } from './studioPaths.js'
 
 const portfolioTemplates = numberTemplates({
-  data: { Editor: DataPortfolioEditor, previewUrl: './portfolio-preview.html', getPreviewData: portfolioData },
+  data: { Editor: DataPortfolioEditor, previewUrl: portfolioPreviewPath, getPreviewData: portfolioData },
 }, 'Professional Portfolio Template')
 
 async function readDriveDrafts(store) {
@@ -27,12 +28,19 @@ async function readDriveDrafts(store) {
   return { existing, blank }
 }
 
+function editorView() {
+  const pathname = location.pathname.replace(/\/$/, '')
+  if (pathname === editorPaths.portfolio) return 'portfolio'
+  if ((!pathname || pathname === '/index.html') && new URLSearchParams(location.search).get('view') === 'portfolio') {
+    return 'portfolio'
+  }
+  return 'resume'
+}
+
 function App() {
   const [draft, setDraft] = useState('blank')
-  const [profile, setProfile] = useState(() => loadDraft(draft))
-  const [view, setView] = useState(() =>
-    new URLSearchParams(location.search).get('view') === 'portfolio' ? 'portfolio' : 'resume',
-  )
+  const [profile, setProfile] = useState(() => loadDraft('blank'))
+  const [view, setView] = useState(editorView)
   const [saveError, setSaveError] = useState(false)
   const [previewSelection, setPreviewSelection] = useState(null)
   const [editorSelection, setEditorSelection] = useState(null)
@@ -52,13 +60,14 @@ function App() {
   const portfolioTemplate = Object.hasOwn(portfolioTemplates, profile.portfolioTemplate) ? profile.portfolioTemplate : 'data'
   const { label: templateLabel, Editor: PortfolioEditor, previewUrl, getPreviewData } = portfolioTemplates[portfolioTemplate]
   const documentHash = `#editor=${documentId}`
-  const resumeExportUrl = `./resume-export.html${documentHash}`
+  const resumeExportUrl = `${resumeExportPath}${documentHash}`
   const portfolioProfile = preparePortfolio(profile)
-  const returnToGuest = useCallback(() => {
+  const lockWorkspace = useCallback(() => {
     clearDriveSession()
     setDrive(null)
     setDraft('blank')
     setProfile(loadDraft('blank'))
+    setSaveError(false)
     setDocumentId(crypto.randomUUID())
     setEditorSelection(null)
     setPreviewSelection(null)
@@ -67,9 +76,9 @@ function App() {
     if (activeDrive.current !== store) return
     store.close()
     activeDrive.current = null
-    returnToGuest()
+    lockWorkspace()
     setGoogleError('Your session expired. Sign in again to resume syncing.')
-  }, [returnToGuest])
+  }, [lockWorkspace])
   const portrait = useDrivePortrait(drive, draft, profile.portfolioHero.photo, onDriveExpired, (store, savedDraft, references) => {
     const hero = profile.portfolioHero
     if (activeDrive.current !== store || draft !== savedDraft || hero.photo.source !== 'drive' || hero.photo.upload || hero.photo.driveCutout) return false
@@ -77,14 +86,37 @@ function App() {
   })
 
   useEffect(() => {
+    const restoreView = () => setView(editorView())
+    window.addEventListener('popstate', restoreView)
+    return () => window.removeEventListener('popstate', restoreView)
+  }, [])
+
+  useEffect(() => {
+    const url = new URL(location.href)
+    if (!drive && url.pathname === '/' && !url.searchParams.has('view')) return
+    const pathname = editorPaths[view]
+    if (url.pathname === pathname && !url.searchParams.has('view')) return
+    url.pathname = pathname
+    url.searchParams.delete('view')
+    history.replaceState(null, '', url)
+  }, [drive, view])
+
+  useEffect(() => {
     if (!googleClientId) return
     loadGoogleIdentity().then(() => setGoogleReady(true), error => setGoogleError(error.message))
   }, [])
+
+  useEffect(() => {
+    if (!drive || !Number.isFinite(drive.expiresAt)) return
+    const timer = window.setTimeout(() => onDriveExpired(drive), Math.max(0, drive.expiresAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [drive, onDriveExpired])
 
   const sendDocuments = useEffectEvent(() => {
     documents.current?.postMessage({ profile: portfolioProfile, uploadedPortrait: portrait?.url, resumeExportUrl })
   })
   useEffect(() => {
+    if (!drive) return
     const channel = editorDocumentChannel(documentId)
     documents.current = channel
     channel.addEventListener('message', event => { if (event.data === 'request') sendDocuments() })
@@ -93,8 +125,8 @@ function App() {
       channel.close()
       documents.current = null
     }
-  }, [documentId])
-  useEffect(() => { sendDocuments() }, [documentId, portfolioProfile, portrait, resumeExportUrl])
+  }, [documentId, drive])
+  useEffect(() => { if (drive) sendDocuments() }, [documentId, drive, portfolioProfile, portrait, resumeExportUrl])
 
   useEffect(() => {
     const dialog = draftChoiceDialog.current
@@ -222,7 +254,7 @@ function App() {
   function signOut() {
     activeDrive.current?.close()
     activeDrive.current = null
-    returnToGuest()
+    lockWorkspace()
     setGoogleError('')
   }
 
@@ -254,16 +286,24 @@ function App() {
     setDraft(next)
     setProfile(loadDraft(next, account))
     setDocumentId(crypto.randomUUID())
-    setView('resume')
     setSaveError(false)
     setPreviewSelection(null)
     setEditorSelection(null)
   }
 
   function rememberPortfolioSources() {
-    if (portfolioProfile !== profile && (!drive || hasLocalDraft(draft, account))) {
+    if (portfolioProfile !== profile && hasLocalDraft(draft, account)) {
       update('resumeCompilation', portfolioProfile.resumeCompilation)
     }
+  }
+
+  function switchView(event, next) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    if (next === view) return
+    if (next === 'portfolio') rememberPortfolioSources()
+    history.pushState(null, '', editorPaths[next])
+    setView(next)
   }
 
   function updateDetail(id, key, value) {
@@ -273,16 +313,12 @@ function App() {
   return <div className="studio-shell">
     <header className="studio-ribbon">
       <div className="studio-brand"><span aria-hidden="true">p.</span> Folio Studio</div>
-      <div className="studio-account">
-        {googleClientId && (drive
-          ? <div className="google-session">
-            <span>{drive.user.displayName || drive.user.emailAddress || 'Signed in'}</span>
-            <button type="button" className="text-button" onClick={signOut}>Sign out</button>
-          </div>
-          : <button type="button" className="editor-action" onClick={signIn} disabled={!googleReady || signingIn || restoringGoogle}>
-            {restoringGoogle ? 'Restoring session…' : signingIn ? 'Signing in…' : 'Sign in'}
-          </button>)}
-      </div>
+      {drive && <div className="studio-account">
+        <div className="google-session">
+          <span>{drive.user.displayName || drive.user.emailAddress || 'Signed in'}</span>
+          <button type="button" className="text-button" onClick={signOut}>Sign out</button>
+        </div>
+      </div>}
     </header>
     <dialog ref={draftChoiceDialog} className="publish-dialog" aria-labelledby="draft-choice-heading"
       aria-describedby="draft-choice-description" onCancel={event => event.preventDefault()}>
@@ -296,22 +332,34 @@ function App() {
           onClick={() => resolveDraftChoice(true)}>Replace saved draft with current edits</button>
       </div>
     </dialog>
-    {googleError && <p className="google-session-error" role="alert">{googleError}</p>}
+    {!drive && <main className="sign-in-page">
+      <section className="sign-in-card" aria-labelledby="sign-in-heading">
+        <h1 id="sign-in-heading">Sign in to Folio Studio</h1>
+        <p>Use your Google account to create a workspace or open a saved one.</p>
+        <button type="button" className="editor-action" onClick={signIn}
+          disabled={!googleReady || signingIn || restoringGoogle || Boolean(draftChoice)}>Continue with Google</button>
+        {(restoringGoogle || signingIn || (googleClientId && !googleReady && !googleError)) &&
+          <p role="status">{restoringGoogle ? 'Restoring session…' : signingIn ? 'Signing in…' : 'Loading sign-in…'}</p>}
+        {!googleClientId && <p role="status">Google sign-in is unavailable on this deployment.</p>}
+        {googleError && <p className="sign-in-error" role="alert">{googleError}</p>}
+      </section>
+    </main>}
+    {drive && <>
     <main className="workspace">
       <div className="workspace-divider">
-        <div className="view-switch" role="group" aria-label="Workspace">
-          <button type="button" aria-pressed={view === 'resume'} aria-controls="editor-panel live-preview"
-            onClick={() => setView('resume')}>Resume</button>
-          <button type="button" aria-pressed={view === 'portfolio'} aria-controls="editor-panel live-preview"
-            onClick={() => { rememberPortfolioSources(); setView('portfolio') }}>Portfolio</button>
-        </div>
+        <nav className="view-switch" aria-label="Workspace">
+          <a href={editorPaths.resume} aria-current={view === 'resume' ? 'page' : undefined}
+            onClick={event => switchView(event, 'resume')}>Resume</a>
+          <a href={editorPaths.portfolio} aria-current={view === 'portfolio' ? 'page' : undefined}
+            onClick={event => switchView(event, 'portfolio')}>Portfolio</a>
+        </nav>
       </div>
       <aside className="editor-panel" id="editor-panel" aria-labelledby="editor-heading">
         <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
 
         <div hidden={view !== 'resume'}>
           <div className="draft-actions">
-            <DrivePanel key={`${draft}:${drive?.user.permissionId ?? 'local'}`} store={drive} draft={draft} profile={profile}
+            <DrivePanel key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
               onExpired={onDriveExpired}
               hasSavedDraft={hasLocalDraft(draft, account)}
               onReplace={saved => {
@@ -321,12 +369,12 @@ function App() {
               onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
             <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>
           </div>
-          {drive && <div className="draft-actions">
+          <div className="draft-actions">
             <select aria-label="Resume draft" value={draft} onChange={event => changeDraft(event.target.value)}>
               <option value="existing">Existing draft</option>
               <option value="blank">Start from scratch</option>
             </select>
-          </div>}
+          </div>
           <details className="resume-design-picker">
             <summary>Resume templates <small>{resumeDesigns[profile.resumeDesign].label}</small></summary>
             <fieldset className="resume-design-options" aria-label="Resume templates">
@@ -385,8 +433,7 @@ function App() {
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
             <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
-              getPreviewData={getPreviewData} resumeExportUrl={resumeExportUrl} uploadedPortrait={portrait?.url}
-              connectPhotoStorage={!drive && googleReady && !restoringGoogle ? signIn : null} signingIn={signingIn} sessionError={googleError} />
+              getPreviewData={getPreviewData} resumeExportUrl={resumeExportUrl} uploadedPortrait={portrait?.url} />
           </div>
           <details className="resume-design-picker">
             <summary>Portfolio templates <small>{templateLabel}</small></summary>
@@ -420,6 +467,7 @@ function App() {
       </section>
     </main>
     <footer className="app-footer"><span role="status">{saveError ? 'Could not save this change' : 'Draft saved locally'}</span></footer>
+    </>}
   </div>
 }
 

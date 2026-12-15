@@ -7,9 +7,14 @@ export const availabilityOptions = [
 ]
 const availabilityList = new Intl.ListFormat('en-US', { style: 'long', type: 'conjunction' })
 export const photoSize = { min: 50, max: 160, default: 100 }
+export const photoPlacement = {
+  offsetX: { label: 'Horizontal position', min: -50, max: 50, default: 0, unit: '%' },
+  offsetY: { label: 'Vertical position', min: -50, max: 50, default: 0, unit: '%' },
+  rotation: { label: 'Rotation', min: -180, max: 180, default: 0, unit: '°' },
+}
 
-function photoDimension(value) {
-  return Number.isFinite(value) ? Math.round(Math.min(photoSize.max, Math.max(photoSize.min, value))) : photoSize.default
+function photoAdjustment(value, range) {
+  return Number.isFinite(value) ? Math.round(Math.min(range.max, Math.max(range.min, value))) : range.default
 }
 export const heroBadgeOptions = [
   { id: 'experience', label: 'Experience', fields: [
@@ -55,8 +60,11 @@ export function loadPortfolioHero(saved, profile) {
       source: ['url', 'drive'].includes(photo?.source) ? photo.source : 'none',
       url: photo?.url ?? '',
       cutout: /^data:image\/(webp|png);base64,[a-z\d+/]+=*$/i.test(photo?.cutout ?? '') ? photo.cutout : '',
-      ...(photo?.width !== undefined && { width: photoDimension(photo.width) }),
-      ...(photo?.height !== undefined && { height: photoDimension(photo.height) }),
+      ...(photo?.width !== undefined && { width: photoAdjustment(photo.width, photoSize) }),
+      ...(photo?.height !== undefined && { height: photoAdjustment(photo.height, photoSize) }),
+      ...(photo?.offsetX !== undefined && { offsetX: photoAdjustment(photo.offsetX, photoPlacement.offsetX) }),
+      ...(photo?.offsetY !== undefined && { offsetY: photoAdjustment(photo.offsetY, photoPlacement.offsetY) }),
+      ...(photo?.rotation !== undefined && { rotation: photoAdjustment(photo.rotation, photoPlacement.rotation) }),
       ...(upload && { upload }),
       ...(driveCutout && { driveCutout }),
     },
@@ -93,8 +101,11 @@ export function resolvePortfolioHero(profile, connections, uploadedPortrait = ''
     coreSkills: connections.skillValues.introSkills,
     availability: availabilityList.format(availability),
     photoUrl: photo.source === 'drive' ? uploadedPortrait : image ? photo.cutout || image : '',
-    photoWidth: photoDimension(photo.width),
-    photoHeight: photoDimension(photo.height),
+    photoWidth: photoAdjustment(photo.width, photoSize),
+    photoHeight: photoAdjustment(photo.height, photoSize),
+    photoOffsetX: photoAdjustment(photo.offsetX, photoPlacement.offsetX),
+    photoOffsetY: photoAdjustment(photo.offsetY, photoPlacement.offsetY),
+    photoRotation: photoAdjustment(photo.rotation, photoPlacement.rotation),
     photoIsCutout: Boolean(photo.source === 'drive' ? photo.driveCutout || photo.upload?.transparent : image && photo.cutout),
   }
 }

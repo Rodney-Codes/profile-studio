@@ -31,7 +31,7 @@ function redirect(response, location) {
 }
 
 function finishConnection(response, result, connection) {
-  if (!connection) return redirect(response, '/?view=portfolio&cloudflare=' + result)
+  if (!connection) return redirect(response, '/portfolio?cloudflare=' + result)
   const nonce = randomBytes(18).toString('base64')
   response.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',

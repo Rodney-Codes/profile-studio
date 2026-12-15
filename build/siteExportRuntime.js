@@ -2,8 +2,8 @@ import { fileURLToPath } from 'node:url'
 import { build, normalizePath } from 'vite'
 import { strToU8, zipSync } from 'fflate'
 
-const entry = fileURLToPath(new URL('./src/published-portfolio.jsx', import.meta.url))
-const sourceDirectory = normalizePath(fileURLToPath(new URL('./src/', import.meta.url)))
+const entry = fileURLToPath(new URL('../src/published-portfolio.jsx', import.meta.url))
+const sourceDirectory = normalizePath(fileURLToPath(new URL('../src/', import.meta.url)))
 const moduleId = '\0virtual:portfolio-website-assets'
 
 export default function siteExportRuntime() {
