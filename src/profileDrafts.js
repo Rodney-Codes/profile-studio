@@ -42,8 +42,8 @@ export async function draftFingerprint(text) {
 }
 
 export async function saveDraftSyncAnchor(key, record, text, account) {
-  const hash = await draftFingerprint(text)
-  try { localStorage.setItem(key, JSON.stringify({ id: record.id, version: record.version, hash, account })) }
+  const [hash, driveHash] = await Promise.all([draftFingerprint(text), draftFingerprint(JSON.stringify(record.data))])
+  try { localStorage.setItem(key, JSON.stringify({ id: record.id, version: record.version, hash, driveHash, account })) }
   catch { /* Drive sync can continue without the browser marker. */ }
 }
 

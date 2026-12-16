@@ -8,6 +8,15 @@ function readAnchor(key) {
   catch { return null }
 }
 
+function hasSameContents(first, second) {
+  return first?.id === second?.id && JSON.stringify(first?.data) === JSON.stringify(second?.data)
+}
+
+function isTypingField(element) {
+  return element instanceof HTMLElement && (element.isContentEditable ||
+    element.matches('textarea:not([readonly]), input:not([readonly]):is([type="text"], [type="email"], [type="url"], [type="tel"], [type="search"], [type="number"], :not([type]))'))
+}
+
 export default function DrivePanel({ store, draft, profile, hasSavedDraft, onReplace, onRestore, onExpired, showVersions, normalizeProfile }) {
   const dialog = useRef(null)
   const working = useRef(false)
@@ -46,10 +55,31 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     setBusy(false)
   }
 
+  async function syncDraft(data, expected) {
+    let revision = expected
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await store.write(draftKey, data, revision)
+      } catch (cause) {
+        if (cause.code !== 'conflict') throw cause
+        const remote = await store.read(draftKey)
+        if (remote && JSON.stringify(remote.data) === JSON.stringify(data)) return remote
+        if (!hasSameContents(remote, revision)) {
+          setConflict(remote ?? { deleted: true })
+          setPaused(true)
+          return null
+        }
+        revision = remote
+      }
+    }
+    throw new Error('Drive changed while saving. Use Sync now to retry.')
+  }
+
   async function writeDraft(expected, resolved) {
     try {
       const next = resolved ?? profile
-      const record = await store.write(draftKey, { schema: 1, profile: next }, expected)
+      const record = await syncDraft({ schema: 1, profile: next }, expected)
+      if (!record) return
       const saved = resolved ? onReplace(resolved) : next
       if (!saved) throw new Error('The draft was saved to Drive, but this browser could not save a local copy.')
       const local = JSON.stringify(saved)
@@ -59,11 +89,7 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
       setPaused(false)
       setStatus('Draft synced.')
     } catch (cause) {
-      if (cause.code === 'conflict') {
-        setPaused(true)
-        try { setConflict(await store.read(draftKey) ?? { deleted: true }) }
-        catch (readError) { report(readError) }
-      } else report(cause)
+      report(cause)
     } finally {
       finishWork()
     }
@@ -103,17 +129,14 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     const anchor = readAnchor(anchorKey) ?? (prior?.id === remote?.id ? prior : null)
     setVersions(historyVersions(history))
     if (remote && JSON.stringify(remote.data.profile) !== profileText) {
-      try {
-        if (sessionStorage.getItem(conflictKey)) {
-          setConflict(remote)
-          return
-        }
-      } catch { /* Drive sync also works without session storage. */ }
-      const matchesAnchor = anchor?.id === remote.id && anchor.hash === await fingerprint(profileText)
+      const sameFile = anchor?.id === remote.id
+      const sameRevision = sameFile && (anchor.version === remote.version ||
+        Boolean(anchor.driveHash && anchor.driveHash === await fingerprint(JSON.stringify(remote.data))))
+      const matchesAnchor = sameFile && anchor.hash === await fingerprint(profileText)
       if (!active()) return
       if ((!hasSavedDraft || matchesAnchor) && latestProfileText.current === profileText) {
         await acceptRemote(remote)
-      } else if (anchor?.id === remote.id && anchor.version === remote.version) {
+      } else if (sameRevision && (anchor.driveHash || !hasRememberedConflict())) {
         setBaseline({ record: remote, local: null })
       } else setConflict(remote)
       return
@@ -148,18 +171,37 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     return () => { active = false }
   }, [store, draft, draftKey])
 
+  function hasRememberedConflict() {
+    try { return Boolean(sessionStorage.getItem(conflictKey)) }
+    catch { return false }
+  }
+
   function openConflict() {
     setShowConflict(true)
     if (!dialog.current.open) dialog.current.showModal()
   }
 
   useEffect(() => {
-    if (conflict) openConflict()
     try {
       if (conflict) sessionStorage.setItem(conflictKey, '1')
       else if (baseline && !paused) sessionStorage.removeItem(conflictKey)
     } catch { /* Keep the review in memory if session storage is unavailable. */ }
   }, [baseline, conflict, conflictKey, paused])
+
+  useEffect(() => {
+    if (!conflict) return
+    if (!isTypingField(document.activeElement)) {
+      openConflict()
+      return
+    }
+    function reviewAfterEditing(event) {
+      if (isTypingField(event.relatedTarget)) return
+      document.removeEventListener('focusout', reviewAfterEditing)
+      openConflict()
+    }
+    document.addEventListener('focusout', reviewAfterEditing)
+    return () => document.removeEventListener('focusout', reviewAfterEditing)
+  }, [conflict])
 
   function resolveConflict(merged) {
     if (!beginWork()) return
@@ -183,7 +225,12 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
         return
       }
       if (remote && (remote.id !== baseline?.record?.id || remote.version !== baseline?.record?.version)) {
-        if (latestProfileText.current === baseline?.local) await acceptRemote(remote)
+        if (hasSameContents(remote, baseline.record)) {
+          if (baseline.local !== null) await saveAnchor(anchorKey, remote, baseline.local, account)
+          setBaseline({ ...baseline, record: remote })
+          setPaused(false)
+          setStatus('Checked for changes.')
+        } else if (latestProfileText.current === baseline.local) await acceptRemote(remote)
         else setConflict(remote)
         return
       }

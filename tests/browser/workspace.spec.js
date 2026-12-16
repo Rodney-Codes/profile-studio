@@ -100,6 +100,51 @@ test('Sync now uploads the latest resume and portfolio edits before autosave run
   await expect(otherTab.getByRole('textbox', { name: 'Full name' })).toHaveValue('Dana Across Devices')
 })
 
+test('autosave ignores a Drive revision change when the saved contents are unchanged', async ({ page, drive }) => {
+  const key = 'resume-portfolio-blank'
+  await page.clock.install()
+  drive.seed(key, { schema: 1, profile: exampleProfile })
+  await signIn(page)
+  await expect(page.getByText('Synced to Google Drive.', { exact: true })).toBeVisible()
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1_000)))
+
+  const name = page.getByRole('textbox', { name: 'Full name' })
+  await name.fill('Still editing')
+  drive.seed(key, drive.data(key))
+  await page.clock.runFor(1_000)
+
+  await expect.poll(() => drive.data(key).profile.name).toBe('Still editing')
+  await expect(name).toBeFocused()
+  await expect(page.getByRole('dialog', { name: 'Sync draft' })).toBeHidden()
+  await expect(page.getByText('Synced to Google Drive.', { exact: true })).toBeVisible()
+})
+
+test('a background conflict waits until the user leaves the text field', async ({ page, drive }) => {
+  const key = 'resume-portfolio-blank'
+  await page.clock.install()
+  drive.seed(key, { schema: 1, profile: exampleProfile })
+  await signIn(page)
+  await expect(page.getByText('Synced to Google Drive.', { exact: true })).toBeVisible()
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1_000)))
+
+  const name = page.getByRole('textbox', { name: 'Full name' })
+  await name.fill('Local edit')
+  drive.seed(key, { schema: 1, profile: { ...exampleProfile, name: 'Remote edit' } })
+  await page.clock.runFor(1_000)
+
+  const dialog = page.getByRole('dialog', { name: 'Sync draft' })
+  await expect(page.getByRole('button', { name: 'Resolve sync conflict' })).toBeVisible()
+  await expect(dialog).toBeHidden()
+  await expect(name).toBeFocused()
+  await name.press('End')
+  await name.press('!')
+  await expect(name).toHaveValue('Local edit!')
+  await name.blur()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('Local edit!', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Remote edit', { exact: true })).toBeVisible()
+})
+
 test('sync conflict review merges selected fields from both drafts', async ({ page, drive }) => {
   await page.clock.install()
   drive.seed('resume-portfolio-blank', { schema: 1, profile: exampleProfile })
