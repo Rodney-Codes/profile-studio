@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
           studio: fileURLToPath(new URL('./index.html', import.meta.url)),
           portfolio: fileURLToPath(new URL('./pages/portfolio-preview.html', import.meta.url)),
           resume: fileURLToPath(new URL('./pages/resume-export.html', import.meta.url)),
+          privacy: fileURLToPath(new URL('./pages/privacy.html', import.meta.url)),
         },
       },
     },

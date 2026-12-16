@@ -5,3 +5,4 @@ export const editorPaths = {
 
 export const portfolioPreviewPath = '/portfolio/preview'
 export const resumeExportPath = '/resume-export.html'
+export const privacyPolicyPath = '/privacy'

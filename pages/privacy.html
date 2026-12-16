@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="How Folio Studio handles sign-in, Google Drive files, and portfolio publishing.">
+    <title>Privacy policy | Folio Studio</title>
+    <style>
+      body { margin: 0; background: #f3f4f1; color: #253633; font: 1rem/1.65 system-ui, sans-serif; }
+      main { max-width: 68ch; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+      a { color: #245a50; }
+      h1, h2 { line-height: 1.2; }
+      h1 { margin-top: 2rem; font: 600 clamp(2rem, 6vw, 3rem) Georgia, serif; }
+      h2 { margin-top: 2rem; font-size: 1.25rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="/">Back to Folio Studio</a>
+      <h1>Privacy policy</h1>
+      <p>Folio Studio is an open-source editor for building a resume and portfolio from one profile. This policy describes how the hosted editor handles your information.</p>
+
+      <h2>Google sign-in and Drive access</h2>
+      <p>When you continue with Google, Folio Studio uses your Google account name, email address, and Drive account identifier to display and identify your signed-in workspace. It requests the <code>drive.file</code> permission, which allows access to specific files created by the app or made available to it.</p>
+      <p>Your browser talks directly to Google Drive to open and save your editable resume and portfolio, up to five resume versions with their PDFs, and any profile photos you upload or save as cutouts. These files live in the Folio Studio folder in your Drive. Folio Studio uses the files to provide editing, sync, preview, export, and publishing features you choose.</p>
+      <p>Folio Studio’s use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements. Folio Studio does not sell Google user data or use it for advertising.</p>
+
+      <h2>Browser and hosting data</h2>
+      <p>The editor saves a working copy and preferences in your browser. It keeps the Google access token in your browser tab’s session storage so your session can resume after a reload. The Folio Studio server has no database of your private drafts or Google access tokens. The hosting provider processes ordinary connection information, such as IP addresses and requested URLs, to deliver and operate the site.</p>
+
+      <h2>Publishing and external content</h2>
+      <p>When you publish directly, Folio Studio sends the generated website files through its server to the GitHub or Cloudflare account you connect. The server keeps short-lived publishing sessions using cookies and in-memory provider credentials. A downloaded ZIP stays on your device until you upload it elsewhere.</p>
+      <p>The published website is public and can include your contact details, selected photo, and any PDF you choose to include. If you instead link to a Drive PDF, access follows the sharing settings you set in Drive. Public images and other resources you link to may be fetched directly from their providers by your browser or by visitors’ browsers.</p>
+
+      <h2>Control and delete your data</h2>
+      <p>Sign out to clear the editor’s active Google session. Clear Folio Studio’s site data in your browser to remove its local copies and preferences. You can revoke access under <a href="https://myaccount.google.com/connections">Google Account connections</a> and delete stored files from the Folio Studio folder in Drive. To remove a published copy, update or remove it at its host and review the sharing settings on any linked Drive PDF.</p>
+
+      <h2>Contact</h2>
+      <p>For privacy questions, contact the <a href="https://github.com/Rodney-Codes">Folio Studio maintainer</a>. Keep personal data and access credentials out of public GitHub issues.</p>
+    </main>
+  </body>
+</html>

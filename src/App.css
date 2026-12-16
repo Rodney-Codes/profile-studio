@@ -83,7 +83,7 @@
 .live-label { display: flex; gap: 7px; align-items: center; color: #8c9994; font: 9px 'DM Mono', monospace; letter-spacing: .7px; }
 .live-dot { width: 6px; height: 6px; }
 .preview-canvas { min-height: 680px; padding: clamp(24px, 4vw, 54px); display: flex; justify-content: center; align-items: flex-start; background: #e8ebe7; border: 1px solid #e1e5e0; border-radius: 9px; box-shadow: 0 3px 12px #203d3010 inset; }
-.app-footer { height: 40px; padding: 0 5.2%; display: flex; align-items: center; justify-content: flex-end; background: #fff; border-top: 1px solid #e6e9e5; color: #687871; font: 10px 'DM Mono', monospace; letter-spacing: .5px; }
+.app-footer { height: 40px; padding: 0 5.2%; display: flex; align-items: center; justify-content: space-between; background: #fff; border-top: 1px solid #e6e9e5; color: #687871; font: 10px 'DM Mono', monospace; letter-spacing: .5px; }
 .preview-panel { position: sticky; top: 0; align-self: start; }
 .preview-canvas { min-height: 0; padding: 0; overflow: hidden; }
 .template-frame { display: block; width: 100%; height: max(580px, calc(100dvh - 84px)); border: 0; background: white; }

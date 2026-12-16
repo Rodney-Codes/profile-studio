@@ -23,6 +23,17 @@ test('editor URLs require a verified session and support reload, history and sig
   await expect(page.getByRole('link', { name: 'Export Resume' })).toHaveCount(0)
 })
 
+test('privacy policy is linked from the homepage and opens without signing in', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Privacy policy' }).click()
+  await expect(page).toHaveURL(/\/privacy$/)
+  await expect(page.getByRole('heading', { name: 'Privacy policy' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Google sign-in and Drive access' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Back to Folio Studio' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in to Folio Studio' })).toBeVisible()
+})
+
 test('session expiry relocks the editor', async ({ page }) => {
   await page.clock.install()
   await signIn(page)

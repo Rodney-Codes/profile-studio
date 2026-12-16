@@ -1,4 +1,4 @@
-import { editorPaths, portfolioPreviewPath, resumeExportPath } from '../src/studioPaths.js'
+import { editorPaths, portfolioPreviewPath, privacyPolicyPath, resumeExportPath } from '../src/studioPaths.js'
 
 const pages = new Map([
   [editorPaths.resume, '/index.html'],
@@ -6,6 +6,7 @@ const pages = new Map([
   [portfolioPreviewPath, '/pages/portfolio-preview.html'],
   ['/portfolio-preview.html', '/pages/portfolio-preview.html'],
   [resumeExportPath, '/pages/resume-export.html'],
+  [privacyPolicyPath, '/pages/privacy.html'],
 ])
 
 export function serveStudioPages(request, response, next) {

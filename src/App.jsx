@@ -17,7 +17,7 @@ import { numberTemplates } from './numberTemplates'
 import { clearDriveSession, connectDrive, googleClientId, hasDriveSession, loadGoogleIdentity, restoreDriveSession } from './driveStorage'
 import { useDrivePortrait } from './drivePortrait'
 import { editorDocumentChannel } from './editorDocumentChannel'
-import { editorPaths, portfolioPreviewPath, resumeExportPath } from './studioPaths.js'
+import { editorPaths, portfolioPreviewPath, privacyPolicyPath, resumeExportPath } from './studioPaths.js'
 
 const portfolioTemplates = numberTemplates({
   data: { Editor: DataPortfolioEditor, previewUrl: portfolioPreviewPath, getPreviewData: portfolioData },
@@ -335,13 +335,14 @@ function App() {
     {!drive && <main className="sign-in-page">
       <section className="sign-in-card" aria-labelledby="sign-in-heading">
         <h1 id="sign-in-heading">Sign in to Folio Studio</h1>
-        <p>Use your Google account to create a workspace or open a saved one.</p>
+        <p>Build a resume and portfolio from one profile. Sign in with Google to save your work to your Drive and open it on another device.</p>
         <button type="button" className="editor-action" onClick={signIn}
           disabled={!googleReady || signingIn || restoringGoogle || Boolean(draftChoice)}>Continue with Google</button>
         {(restoringGoogle || signingIn || (googleClientId && !googleReady && !googleError)) &&
           <p role="status">{restoringGoogle ? 'Restoring session…' : signingIn ? 'Signing in…' : 'Loading sign-in…'}</p>}
         {!googleClientId && <p role="status">Google sign-in is unavailable on this deployment.</p>}
         {googleError && <p className="sign-in-error" role="alert">{googleError}</p>}
+        <p><a href={privacyPolicyPath}>Privacy policy</a></p>
       </section>
     </main>}
     {drive && <>
@@ -468,7 +469,10 @@ function App() {
         </div>
       </section>
     </main>
-    <footer className="app-footer"><span role="status">{saveError ? 'Could not save this change' : 'Draft saved locally'}</span></footer>
+    <footer className="app-footer">
+      <a href={privacyPolicyPath}>Privacy policy</a>
+      <span role="status">{saveError ? 'Could not save this change' : 'Draft saved locally'}</span>
+    </footer>
     </>}
   </div>
 }
