@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import InlineTextEditor from './InlineTextEditor.jsx'
 import { bodyFormats, headingLevels, headingStyles, newBlock, resumeCollection, resumeProjectBlocks } from './resumeModel'
 import { LocalTextFormatting } from './ResumeFormatting.jsx'
 
@@ -103,10 +104,10 @@ export default function ResumeEditor({ blocks, styles, universal, projectSection
                 {Object.entries(bodyFormats).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
             </label>
-            <label className="field full"><span>{block.format === 'paragraph' ? 'Body text' : 'Body text (one item per line)'}</span>
-              <textarea rows="4" value={block.body} onChange={event => update(index, { body: event.target.value })} />
-              <small><code>*italic*</code> · <code>**bold**</code> · <code>***bold and italic***</code> · <code>{'\\*'}</code> for an asterisk</small>
-            </label>
+            <div className="field full">
+              <InlineTextEditor label={block.format === 'paragraph' ? 'Body text' : 'Body text (one item per line)'}
+                rows={4} value={block.body} onChange={body => update(index, { body })} />
+            </div>
             <LocalTextFormatting label="Body formatting" kind="body" value={block.bodyStyle} disabled={universal}
               onChange={bodyStyle => update(index, { bodyStyle })} />
             <div className="resume-actions">

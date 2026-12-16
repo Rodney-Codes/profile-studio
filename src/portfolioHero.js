@@ -1,4 +1,5 @@
 import { publicHttpUrl } from './publicHttpUrl'
+import { plainInlineText } from './resumeText.js'
 
 export const availabilityOptions = [
   { id: 'part-time', label: 'Part-time' },
@@ -78,8 +79,8 @@ export function resolvePortfolioHero(profile, connections, uploadedPortrait = ''
   const availability = availabilityOptions.filter(option => hero.availability.includes(option.id)).map(option => option.id)
   const image = photo.source === 'url' ? publicHttpUrl(photo.url) : ''
   return {
-    displayName: text(hero.displayName),
-    initials: text(hero.initials),
+    displayName: plainInlineText(text(hero.displayName)),
+    initials: plainInlineText(text(hero.initials)),
     logoStyle: hero.logoStyle,
     headline: text(hero.headline),
     introduction: text(hero.introduction),
@@ -87,7 +88,7 @@ export function resolvePortfolioHero(profile, connections, uploadedPortrait = ''
       ...hero.badges,
       experience: {
         ...hero.badges.experience,
-        ...(connections.choices.yearsBadge ? { value: connections.text(connections.choices.yearsBadge) } : {}),
+        ...(connections.choices.yearsBadge ? { value: plainInlineText(connections.text(connections.choices.yearsBadge)) } : {}),
       },
       skills: {
         label: connections.skillValues.skillBadgeTop,

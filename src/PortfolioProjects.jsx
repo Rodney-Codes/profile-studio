@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Terminal } from 'lucide-react'
+import FormattedText from './FormattedText.jsx'
 import { renderBody } from './resumeText'
 import { portfolioTarget, previewTarget } from './portfolioNavigation'
 
@@ -49,7 +50,7 @@ export default function PortfolioProjects({ section }) {
           <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">Portfolio</span>
         </div>
         <h2 {...previewTarget('projects')} className="text-4xl font-bold text-slate-900 mb-2 tracking-tight">Featured Projects</h2>
-        {section.subtitle && <p {...previewTarget('projects/subtitle')} className="text-slate-500 font-light text-lg whitespace-pre-line">{section.subtitle}</p>}
+        {section.subtitle && <p {...previewTarget('projects/subtitle')} className="text-slate-500 font-light text-lg whitespace-pre-line"><FormattedText value={section.subtitle} /></p>}
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {section.projects.map(project => <ProjectCard key={project.id} project={project} />)}

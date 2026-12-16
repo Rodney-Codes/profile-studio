@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Grid2X2 } from 'lucide-react'
+import FormattedText from './FormattedText.jsx'
 import { logoLabel } from './portfolioLogos'
 import './portfolioTechRibbon.css'
 import { portfolioTarget, previewTarget } from './portfolioNavigation'
@@ -33,7 +34,7 @@ export default function PortfolioTechRibbon({ id, logos, heading, subtitle }) {
         <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">Tools</span>
       </div>
       {heading && <h2 {...previewTarget('skills/tech/heading')} className="text-3xl md:text-4xl font-bold text-slate-900 mb-3 tracking-tight">{heading}</h2>}
-      {subtitle && <p {...previewTarget('skills/tech/subtitle')} className="text-slate-600 text-lg max-w-2xl mx-auto whitespace-pre-line">{subtitle}</p>}
+      {subtitle && <p {...previewTarget('skills/tech/subtitle')} className="text-slate-600 text-lg max-w-2xl mx-auto whitespace-pre-line"><FormattedText value={subtitle} /></p>}
     </div>
     {visible.length > 0 && <div className="tech-ribbon-viewport" {...portfolioTarget('skills/tech/logos')}>
       <div className="logo-marquee-track">

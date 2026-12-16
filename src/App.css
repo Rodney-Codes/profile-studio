@@ -64,6 +64,19 @@
 .field small { color: #a1aaa7; font-size: 9px; font-weight: 400; margin-left: 4px; }
 .field input,.field textarea { resize: vertical; outline: 0; width: 100%; border: 1px solid #e2e8e4; border-radius: 6px; background: #fcfdfb; color: #34423e; padding: 10px 11px; font-size: 11px; line-height: 1.55; transition: border .16s, box-shadow .16s; }
 .field input:focus,.field textarea:focus { border-color: #7ba99d; box-shadow: 0 0 0 3px #dcece7; }
+.inline-text-box { border: 1px solid #e2e8e4; border-radius: 6px; background: #fcfdfb; overflow: hidden; }
+.inline-text-box:focus-within { border-color: #7ba99d; box-shadow: 0 0 0 3px #dcece7; }
+.inline-text-toolbar { display: flex; flex-wrap: wrap; gap: 3px; padding: 4px 6px; border-top: 1px solid #e2e8e4; background: #f3f6f3; }
+.inline-text-toolbar button { min-width: 27px; min-height: 26px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #34423e; font: 600 12px system-ui, sans-serif; cursor: pointer; }
+.inline-text-toolbar button:hover:not(:disabled) { background: #e2ece7; }
+.inline-text-toolbar button:disabled { opacity: 0.45; cursor: default; }
+.inline-text-toolbar button[aria-pressed="true"] { border-color: #7ba99d; background: #dcece7; color: #23564b; }
+.inline-text-toolbar .inline-text-italic { font-style: italic; }
+.inline-text-toolbar .inline-text-underline { text-decoration: underline; }
+.inline-text-toolbar .inline-text-strike { text-decoration: line-through; }
+.inline-text-editor .ProseMirror { min-height: calc(var(--inline-editor-rows, 3) * 1.55em + 22px); max-height: 22em; overflow-y: auto; padding: 10px 11px; background: #fcfdfb; color: #34423e; font-size: 11px; font-weight: 400; line-height: 1.55; overflow-wrap: anywhere; }
+.inline-text-editor .ProseMirror:focus { outline: 0; }
+.inline-text-editor .ProseMirror p { margin: 0; }
 .section-order { margin-top: 27px; border-top: 1px solid #edf0ed; padding-top: 20px; }
 .subheading { display: flex; justify-content: space-between; align-items: end; margin-bottom: 12px; }
 .subheading h2 { margin: 5px 0 0; color: #30413d; font: 600 15px 'Playfair Display', serif; }

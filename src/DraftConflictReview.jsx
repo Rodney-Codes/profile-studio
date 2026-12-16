@@ -1,10 +1,13 @@
 import { useId, useState } from 'react'
 import { draftDifferences, mergeDraftChoices } from './draftDifferences'
+import FormattedText from './FormattedText.jsx'
+import { plainInlineText } from './resumeText.js'
 
 function display(value) {
   if (value === undefined) return 'Not present'
   if (value === '') return 'Empty'
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  return typeof value === 'string' ? <FormattedText value={value} />
+    : JSON.stringify(value, (_, nested) => typeof nested === 'string' ? plainInlineText(nested) : nested, 2)
 }
 
 export default function DraftConflictReview({ device, drive, busy, onApply }) {

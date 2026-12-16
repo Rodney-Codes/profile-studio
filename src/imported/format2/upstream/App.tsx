@@ -5,6 +5,7 @@ import SkillChart from './components/SkillChart';
 import PortfolioImpact from '../../../PortfolioImpact';
 import PortfolioTechRibbon from '../../../PortfolioTechRibbon';
 import PortfolioProjects from '../../../PortfolioProjects.jsx';
+import FormattedText from '../../../FormattedText.jsx';
 import { approachIcons } from '../../../approachIcons';
 import { applyFormat2Theme, readStoredTheme, storeFormat2Theme } from '../../lib/format2Theme.js';
 import { portfolioTarget, previewTarget } from '../../../portfolioNavigation';
@@ -86,16 +87,6 @@ const calculateDuration = (period: string): string => {
   }
   return `${years} ${years === 1 ? "year" : "years"} ${remainingMonths} ${remainingMonths === 1 ? "month" : "months"}`;
 };
-
-function renderInlineBold(text: string) {
-  const parts = String(text || "").split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={`${part}-${idx}`}>{part.slice(2, -2)}</strong>;
-    }
-    return <React.Fragment key={`${part}-${idx}`}>{part}</React.Fragment>;
-  });
-}
 
 function ProfilePortrait({ src, alt, initials, width = 100, height = 100, offsetX = 0, offsetY = 0, rotation = 0, cutout }: {
   src: string; alt: string; initials: string; width?: number; height?: number;
@@ -457,10 +448,10 @@ const App: React.FC<{
                <span className="block text-blue-500 mt-2">{displayName}{/[.!?]$/.test(displayName) ? "" : "."}</span>
              </h1>}
              {heroTaglineText && <h2 {...previewTarget('intro/headline')} className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight leading-snug">
-               {heroTaglineText}
+               <FormattedText value={heroTaglineText} />
              </h2>}
              <p className="text-lg text-slate-500 leading-relaxed max-w-xl whitespace-pre-line">
-               {aboutText && <span {...previewTarget('intro/introduction')}>{aboutText}</span>}
+               {aboutText && <span {...previewTarget('intro/introduction')}><FormattedText value={aboutText} /></span>}
                {coreSkills ? (
                  <>
                    {aboutText && <><br /><br /></>}
@@ -620,7 +611,7 @@ const App: React.FC<{
                 </div>
                 <h2 {...previewTarget('skills')} className="text-3xl font-bold text-slate-900 mb-4 tracking-tight">What I bring to the table</h2>
                 {skillsSection?.description && <p {...previewTarget('skills/description')} className="text-slate-600 text-lg leading-relaxed whitespace-pre-line">
-                  {skillsSection.description}
+                  <FormattedText value={skillsSection.description} />
                 </p>}
               </div>
 
@@ -672,7 +663,7 @@ const App: React.FC<{
               {approach.headline}
             </h2>}
             {approach.subtext && <p {...previewTarget('approach/subtext')} className="text-2xl text-slate-600 font-medium whitespace-pre-line">
-              {approach.subtext}
+              <FormattedText value={approach.subtext} />
             </p>}
           </div>
 
@@ -687,8 +678,8 @@ const App: React.FC<{
                 <div {...previewTarget(`${target}/icon`)} className="approach-card-icon w-12 h-12 rounded-xl flex items-center justify-center mb-4" aria-label="Card icon">
                   <Icon size={24} aria-hidden="true" />
                 </div>
-                <h3 {...previewTarget(`${target}/title`)} className="impact-card-title text-xl font-bold text-slate-900 mb-3">{card.title}</h3>
-                <p {...previewTarget(`${target}/body`)} className="impact-card-body text-slate-600 leading-relaxed">{card.body}</p>
+                <h3 {...previewTarget(`${target}/title`)} className="impact-card-title text-xl font-bold text-slate-900 mb-3"><FormattedText value={card.title} /></h3>
+                <p {...previewTarget(`${target}/body`)} className="impact-card-body text-slate-600 leading-relaxed"><FormattedText value={card.body} /></p>
               </article>;
             })}
           </div>}
@@ -704,8 +695,8 @@ const App: React.FC<{
                     <div className={'w-12 h-12 rounded-full border-2 flex items-center justify-center mx-auto mb-4 font-bold text-lg ' + STEP_COLORS[step.index]}>
                       {position + 1}
                     </div>
-                    {step.title && <h4 {...previewTarget(target + '/title')} className="font-bold text-slate-900 mb-2">{step.title}</h4>}
-                    {step.body && <p {...previewTarget(target + '/body')} className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{step.body}</p>}
+                    {step.title && <h4 {...previewTarget(target + '/title')} className="font-bold text-slate-900 mb-2"><FormattedText value={step.title} /></h4>}
+                    {step.body && <p {...previewTarget(target + '/body')} className="text-sm text-slate-600 leading-relaxed whitespace-pre-line"><FormattedText value={step.body} /></p>}
                   </div>
                 </React.Fragment>;
               })}
@@ -715,7 +706,7 @@ const App: React.FC<{
           {/* Quote */}
           {approach.quote && <div className="text-center">
             <p {...previewTarget('approach/quote')} className="text-2xl md:text-3xl font-medium text-slate-700 italic leading-relaxed max-w-4xl mx-auto whitespace-pre-line">
-              &ldquo;{approach.quote}&rdquo;
+              &ldquo;<FormattedText value={approach.quote} />&rdquo;
             </p>
           </div>}
         </div>
@@ -831,7 +822,7 @@ const App: React.FC<{
                             {(job.achievements || []).map((achievement, i) => (
                               <li key={i} className="flex items-start gap-2.5 text-slate-700 text-sm leading-relaxed">
                                 <div className="mt-2 w-1 h-1 rounded-full bg-blue-400 shrink-0"></div>
-                                <span>{renderInlineBold(achievement)}</span>
+                                <FormattedText value={achievement} />
                               </li>
                             ))}
                           </ul>
@@ -871,7 +862,7 @@ const App: React.FC<{
                             {(job.achievements || []).map((achievement, i) => (
                               <li key={i} className="flex items-start gap-2 text-slate-700 text-sm leading-relaxed">
                                 <div className="mt-2 w-1 h-1 rounded-full bg-blue-400 shrink-0"></div>
-                                <span>{renderInlineBold(achievement)}</span>
+                                <FormattedText value={achievement} />
                               </li>
                             ))}
                           </ul>

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { strFromU8, unzipSync } from 'fflate'
+import { storeInlineRun } from '../../src/resumeText.js'
 import { test, expect, signIn, exampleProfile } from './workspace.js'
 
 test.beforeEach(async ({ drive }) => {
@@ -12,7 +13,10 @@ async function openPublisher(page) {
   return page.getByRole('dialog', { name: 'Publish Portfolio Website' })
 }
 
-test('Cloudflare manual publishing exports a static site ZIP with an optional PDF', async ({ page, context }) => {
+test('Cloudflare manual publishing exports a static site ZIP with an optional PDF', async ({ page, context, drive }) => {
+  const summary = exampleProfile.blocks[0]
+  const profile = { ...exampleProfile, blocks: [{ ...summary, body: storeInlineRun(summary.body, 7) }, ...exampleProfile.blocks.slice(1)] }
+  drive.seed('resume-portfolio-blank', { schema: 1, profile })
   const dialog = await openPublisher(page)
   await dialog.getByRole('combobox', { name: 'Destination' }).selectOption('cloudflare')
   await expect(dialog.getByRole('combobox', { name: 'Publish method' })).toHaveValue('manual')
@@ -38,7 +42,7 @@ test('Cloudflare manual publishing exports a static site ZIP with an optional PD
   })
   await visitor.goto('/generated/index.html')
   await expect(visitor.getByRole('link', { name: 'Download Resume PDF' })).toHaveAttribute('href', './resume.pdf')
-  await expect(visitor.getByText(exampleProfile.blocks[0].body, { exact: true })).toBeVisible()
+  await expect(visitor.locator('#intro strong em u')).toHaveText(summary.body)
   await expect(visitor.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0)
 })
 

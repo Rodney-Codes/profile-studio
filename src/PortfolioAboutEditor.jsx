@@ -14,7 +14,7 @@ export default function PortfolioAboutEditor({ profile, onChange }) {
   return <details className="section-order portfolio-about-editor">
     <summary {...portfolioTarget('about')}>About</summary>
     <div className="hero-editor-fields">
-      <TextSource label="Section subtitle" field={about.subtitle} groups={groups} target="about/subtitle"
+      <TextSource label="Section subtitle" field={about.subtitle} groups={groups} target="about/subtitle" multiline
         onChange={subtitle => onChange({ ...about, subtitle })} />
       {about.cards.map((card, index) => {
         const { Icon, color } = impactIcons[card.icon]

@@ -1,4 +1,5 @@
 import { resumeSources } from './resumeSources'
+import { plainInlineText } from './resumeText.js'
 import { resumeCollection, resumeSectionBlocks } from './resumeModel'
 
 const collectionFields = {
@@ -67,7 +68,7 @@ export function makeResumeConnections(profile) {
   const skillBlocks = resumeSectionBlocks(profile.blocks, 'skills', profile.resumeCompilation?.skills)
   const skills = skillBlocks.map(block => block.body.trim()).filter(Boolean).join('\n')
   const skillSource = skillBlocks.map(block => `${block.heading || 'Untitled'} → body`).join(' + ')
-  const tokens = (value = skills) => [...new Set(value.split(/[,\r\n]+/).map(item => item.trim()).filter(Boolean))]
+  const tokens = (value = skills) => [...new Set(plainInlineText(value).split(/[,\r\n]+/).map(item => item.trim()).filter(Boolean))]
 
   function scalar(key, sourceId) {
     return text(choices[key] || sourceId)
@@ -114,7 +115,8 @@ export function makeResumeConnections(profile) {
       const body = fields.find(field => field.key === 'body')
       return {
         id: block.id,
-        ...Object.fromEntries(fields.map(field => [field.key, field.current?.text ?? ''])),
+        ...Object.fromEntries(fields.map(field => [field.key, field.key === 'body' ? field.current?.text ?? ''
+          : plainInlineText(field.current?.text)])),
         format: body.current?.format ?? 'paragraph',
       }
     }).filter(entry => entry.title.trim())
@@ -123,8 +125,8 @@ export function makeResumeConnections(profile) {
   const skillValues = {
     introSkills: tokens(choices.introSkills ? text(choices.introSkills) : skills),
     tools: tokens(choices.tools ? text(choices.tools) : skills),
-    skillBadgeTop: choices.skillBadgeTop ? text(choices.skillBadgeTop) : tokens()[0] ?? '',
-    skillBadgeBottom: choices.skillBadgeBottom ? text(choices.skillBadgeBottom) : tokens()[1] ?? '',
+    skillBadgeTop: choices.skillBadgeTop ? plainInlineText(text(choices.skillBadgeTop)) : tokens()[0] ?? '',
+    skillBadgeBottom: choices.skillBadgeBottom ? plainInlineText(text(choices.skillBadgeBottom)) : tokens()[1] ?? '',
   }
 
   return {

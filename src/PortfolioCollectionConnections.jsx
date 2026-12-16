@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import PortfolioSourcePicker from './PortfolioSourcePicker'
+import InlineTextEditor from './InlineTextEditor.jsx'
 import { resumeSectionBlocks } from './resumeModel'
 import { collectionSettings } from './resumeConnections'
 import { sourceLabel } from './resumeSources'
@@ -33,14 +34,13 @@ function EntryConnections({ kind, block, connections, selection, title, actions,
           defaultLabel={block.custom ? 'No source' : 'Automatic'} allowCustom
           defaultStatus={field.automatic ? sourceLabel(field.automatic) : block.custom ? '' : 'No matching field in this entry.'}
           onChange={source => actions.setField(field.key, { source, text: field.customText })} />
-        {field.selected === 'manual' && <label className="field">
-          <span>{field.key === 'url' ? 'Project URL' : `${field.label} text`}</span>
-          {field.key === 'body'
-            ? <textarea data-portfolio-input rows={3} value={field.customText}
+        {field.selected === 'manual' && (field.key === 'body'
+          ? <InlineTextEditor label={`${field.label} text`} value={field.customText} portfolioInput
+            onChange={text => actions.setField(field.key, { source: 'manual', text })} />
+          : <label className="field"><span>{field.key === 'url' ? 'Project URL' : `${field.label} text`}</span>
+            <input data-portfolio-input type={field.key === 'url' ? 'url' : 'text'} value={field.customText}
               onChange={event => actions.setField(field.key, { source: 'manual', text: event.target.value })} />
-            : <input data-portfolio-input type={field.key === 'url' ? 'url' : 'text'} value={field.customText}
-              onChange={event => actions.setField(field.key, { source: 'manual', text: event.target.value })} />}
-        </label>}
+          </label>)}
       </div>)}
     </div>}
   </details>

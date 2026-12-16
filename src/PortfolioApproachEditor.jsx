@@ -1,4 +1,5 @@
 import TextSource from './PortfolioTextSource'
+import InlineTextEditor from './InlineTextEditor.jsx'
 import { resumeSources } from './resumeSources'
 import { approachIcons } from './approachIcons'
 import { portfolioTarget } from './portfolioNavigation'
@@ -20,9 +21,10 @@ export default function PortfolioApproachEditor({ profile, onChange }) {
       <label className="field" {...portfolioTarget('approach/headline')}><span>Headline</span>
         <input value={approach.headline} onChange={event => onChange({ ...approach, headline: event.target.value })} />
       </label>
-      <label className="field" {...portfolioTarget('approach/subtext')}><span>Subtext</span>
-        <textarea rows="2" value={approach.subtext} onChange={event => onChange({ ...approach, subtext: event.target.value })} />
-      </label>
+      <div {...portfolioTarget('approach/subtext')}>
+        <InlineTextEditor label="Subtext" rows={2} value={approach.subtext} portfolioInput
+          onChange={subtext => onChange({ ...approach, subtext })} />
+      </div>
       {approach.cards.map((card, index) => {
         const { Icon, color } = approachIcons[card.icon]
         const target = `approach/${card.id}`
@@ -61,9 +63,10 @@ export default function PortfolioApproachEditor({ profile, onChange }) {
           })}
         </div>
       </details>
-      <label className="field" {...portfolioTarget('approach/quote')}><span>Closing quote</span>
-        <textarea rows="2" value={approach.quote} onChange={event => onChange({ ...approach, quote: event.target.value })} />
-      </label>
+      <div {...portfolioTarget('approach/quote')}>
+        <InlineTextEditor label="Closing quote" rows={2} value={approach.quote} portfolioInput
+          onChange={quote => onChange({ ...approach, quote })} />
+      </div>
     </div>
   </details>
 }

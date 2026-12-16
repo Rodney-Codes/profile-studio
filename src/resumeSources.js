@@ -1,9 +1,11 @@
+import { plainInlineText } from './resumeText.js'
+
 function sourceId(blockId, part, fieldId) {
   return JSON.stringify(fieldId === undefined ? [blockId, part] : [blockId, part, fieldId])
 }
 
 export function sourceLabel({ label, text }) {
-  const words = text.trim().split(/\s+/).filter(Boolean)
+  const words = plainInlineText(text).trim().split(/\s+/).filter(Boolean)
   if (!words.length) return `${label} · Empty`
   const excerpt = words.slice(0, 5).join(' ')
   return `${label} · ${excerpt}${words.length > 5 ? '…' : ''}`

@@ -17,7 +17,22 @@ test('resume blocks support formatting, subheadings, order, and live preview', a
   await first.getByRole('button', { name: 'Add heading 2.1' }).click()
   await first.getByRole('textbox', { name: 'Heading 2.1', exact: true }).fill('2024-2025')
   await first.getByRole('combobox', { name: 'Body format' }).selectOption('numbered')
-  await first.getByRole('textbox', { name: /^Body text/ }).fill('**Designed** a *workflow*\nUsed a literal \\*')
+  const body = first.getByRole('textbox', { name: /^Body text/ })
+  const controls = first.getByRole('group', { name: /Inline formatting for Body text/ })
+  await body.fill('Designed a workflow')
+  await body.evaluate(element => {
+    const text = element.querySelector('p').firstChild
+    getSelection().setBaseAndExtent(text, 0, text, 'Designed'.length)
+  })
+  await controls.getByRole('button', { name: 'Bold', exact: true }).click()
+  await body.evaluate(element => {
+    const text = element.querySelector('p').lastChild
+    getSelection().setBaseAndExtent(text, text.length - 'workflow'.length, text, text.length)
+  })
+  await controls.getByRole('button', { name: 'Italic', exact: true }).click()
+  await body.press('Control+End')
+  await body.press('Enter')
+  await body.pressSequentially('Used a literal *')
   await page.getByRole('button', { name: 'Add heading block' }).click()
   const second = page.getByRole('region', { name: 'Resume content' }).locator('.resume-block').last()
   await second.getByRole('textbox', { name: 'Heading 1 value' }).fill('Education')
@@ -46,6 +61,72 @@ test('resume blocks support formatting, subheadings, order, and live preview', a
   await expect(fontSize).toBeDisabled()
   await page.getByRole('checkbox', { name: 'Use universal formatting' }).uncheck()
   await expect(fontSize).toHaveValue('18')
+})
+
+test('inline emphasis is visible while editing and survives undo, sync and export', async ({ page, context, drive }) => {
+  const profile = {
+    ...exampleProfile,
+    blocks: exampleProfile.blocks.map(block => block.id === 'summary'
+      ? { ...block, body: '**Existing bold** and *existing italic*.\nShared emphasis' }
+      : block),
+  }
+  drive.seed('resume-portfolio-blank', { schema: 1, profile })
+  await signIn(page)
+  const summary = page.getByRole('region', { name: 'Resume content' }).locator('.resume-block').first()
+  await summary.locator(':scope > details > summary').click()
+  const body = summary.getByRole('textbox', { name: 'Body text', exact: true })
+  await expect(body.locator('strong')).toHaveText('Existing bold')
+  await expect(body.locator('em')).toHaveText('existing italic')
+  const toolbar = summary.getByRole('group', { name: 'Inline formatting for Body text' })
+  const controls = ['Increase font size', 'Decrease font size', 'Bold', 'Italic', 'Underline', 'Strikethrough']
+  for (const name of controls) {
+    const control = toolbar.getByRole('button', { name, exact: true })
+    await expect(control).toBeDisabled()
+    await expect(control.locator('..')).toHaveAttribute('title', name)
+  }
+  expect((await toolbar.boundingBox()).y).toBeGreaterThan((await body.boundingBox()).y)
+  await body.press('Control+End')
+  await body.press('Shift+Home')
+  for (const key of ['b', 'i', 'u']) await body.press('Control+' + key)
+  await expect(body.locator('strong')).toHaveText('Existing bold')
+  await expect(body.locator('em')).toHaveText('existing italic')
+  await expect(body.locator('u')).toHaveCount(0)
+  for (const name of controls.slice(2)) {
+    await toolbar.getByRole('button', { name, exact: true }).click()
+  }
+  await toolbar.getByRole('button', { name: 'Decrease font size' }).click()
+  await expect(body.locator('[data-folio-size="90"]')).toHaveText('Shared emphasis')
+  await toolbar.getByRole('button', { name: 'Increase font size' }).click()
+  await expect(body.locator('[data-folio-size]')).toHaveCount(0)
+  await toolbar.getByRole('button', { name: 'Increase font size' }).click()
+  await expect(body.locator('[data-folio-size="110"]')).toHaveText('Shared emphasis')
+  await expect(body.locator('strong em u s')).toHaveText('Shared emphasis')
+  await body.press('Control+z')
+  await expect(body.locator('[data-folio-size]')).toHaveCount(0)
+  await body.press('Control+Shift+z')
+  await expect(body.locator('[data-folio-size="110"]')).toHaveText('Shared emphasis')
+  const resume = page.frameLocator('iframe[title="Resume preview"]')
+  await expect(resume.locator('[data-folio-size="110"] strong em u s')).toHaveText('Shared emphasis')
+  await page.getByRole('button', { name: 'Sync now' }).click()
+  await expect(page.getByText('Synced to Google Drive.', { exact: true })).toBeVisible()
+  await page.reload()
+  await summary.locator(':scope > details > summary').click()
+  await expect(body.locator('strong em u')).toHaveText('Shared emphasis')
+
+  const opened = context.waitForEvent('page')
+  await page.getByRole('link', { name: 'Export Resume' }).click()
+  const exportTab = await opened
+  await expect(exportTab.locator('[data-folio-size="110"] strong em u s')).toHaveText('Shared emphasis')
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Portfolio' }).click()
+  const portfolio = page.frameLocator('iframe[title="Portfolio preview"]')
+  await expect(portfolio.locator('#intro [data-folio-size="110"] strong em u s')).toHaveText('Shared emphasis')
+  await page.getByRole('combobox', { name: 'Introduction source' }).selectOption('manual')
+  const introduction = page.getByRole('textbox', { name: 'Introduction', exact: true })
+  await introduction.fill('Portfolio emphasis')
+  await introduction.press('Control+a')
+  await page.getByRole('group', { name: 'Inline formatting for Introduction' }).getByRole('button', { name: 'Underline' }).click()
+  await expect(introduction.locator('u')).toHaveText('Portfolio emphasis')
+  await expect(portfolio.locator('#intro u')).toHaveText('Portfolio emphasis')
 })
 
 test('resume export opens the current document in a new tab', async ({ page, context, drive }) => {
@@ -96,6 +177,17 @@ test('editing a long resume preserves the scroll position in the preview', async
   }
   drive.seed('resume-portfolio-blank', { schema: 1, profile })
   await signIn(page)
+  const summary = page.getByRole('region', { name: 'Resume content' }).locator('.resume-block').first()
+  await summary.locator(':scope > details > summary').click()
+  const body = summary.getByRole('textbox', { name: 'Body text', exact: true })
+  const toolbar = summary.getByRole('group', { name: 'Inline formatting for Body text' })
+  const before = await toolbar.boundingBox()
+  const editorScroll = await body.evaluate(element => {
+    element.scrollTop = 120
+    return element.scrollTop
+  })
+  expect(editorScroll).toBeGreaterThan(0)
+  expect((await toolbar.boundingBox()).y).toBe(before.y)
   const root = page.frameLocator('iframe[title="Resume preview"]').locator('html')
   await expect(root.getByText('Resume paragraph 89')).toBeAttached()
   const scrollTop = await root.evaluate(element => {
