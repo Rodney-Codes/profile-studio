@@ -23,14 +23,15 @@ const sectionPatterns = {
   experience: /^(?:(?:professional|work|relevant|industry|volunteer)\s+)?experience$|^(?:work|(?:work|career) history|employment(?: history)?|professional journey|internships?)$/i,
 }
 
-function isSectionHeading(block, kind) {
-  return sectionPatterns[kind].test(block.heading.trim().replace(/:\s*$/, ''))
+export function resumeSectionKind(heading) {
+  const text = heading.trim().replace(/:\s*$/, '')
+  return Object.keys(sectionPatterns).find(kind => sectionPatterns[kind].test(text)) ?? ''
 }
 
 function detectedSections(blocks, kind) {
   const textSection = kind === 'skills' || kind === 'summary'
   const tagged = blocks.filter(block => block.id === kind || (textSection && block.destination === kind))
-  return tagged.length ? tagged : blocks.filter(block => !block.destination && isSectionHeading(block, kind))
+  return tagged.length ? tagged : blocks.filter(block => !block.destination && resumeSectionKind(block.heading) === kind)
 }
 
 export function compileResumeSections(blocks, previous = {}) {

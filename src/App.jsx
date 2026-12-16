@@ -8,6 +8,7 @@ import PublishPortfolio from './PublishPortfolio'
 import DrivePanel from './DrivePanel'
 import DataPortfolioEditor from './DataPortfolioEditor'
 import ResumeEditor from './ResumeEditor'
+import ResumeImport from './ResumeImport.jsx'
 import ResumeFormatting, { LocalTextFormatting } from './ResumeFormatting.jsx'
 import ResumeFrame from './ResumeFrame'
 import { resumeDesigns } from './resumeDesigns'
@@ -306,6 +307,16 @@ function App() {
     setView(next)
   }
 
+  function applyResumeImport({ blocks, details, ...contacts }) {
+    const next = { ...profile, ...contacts }
+    if (details.length) next.details = [...profile.details, ...details]
+    if (blocks.length) {
+      next.blocks = blocks
+      next.resumeCompilation = null
+    }
+    return saveProfile(preparePortfolio(next))
+  }
+
   function updateDetail(id, key, value) {
     update('details', profile.details.map(item => item.id === id ? { ...item, [key]: value } : item))
   }
@@ -377,6 +388,11 @@ function App() {
               <option value="existing">Existing draft</option>
               <option value="blank">Start from scratch</option>
             </select>
+            {view === 'resume' && <ResumeImport key={draft}
+              hasResume={[profile.name, profile.email, profile.phone, profile.linkedin].some(value => value.trim()) ||
+                profile.details.length > 0 || profile.blocks.some(block => block.heading.trim() ||
+                  block.body.trim() || block.url?.trim() || block.fields.some(field => field.value.trim()))}
+              onApply={applyResumeImport} />}
           </div>
           <details className="resume-design-picker">
             <summary>Resume templates <small>{resumeDesigns[profile.resumeDesign].label}</small></summary>

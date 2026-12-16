@@ -11,6 +11,26 @@
 .publish-dialog p { font-size: 12px; line-height: 1.5; }
 .publish-dialog form { display: grid; gap: 12px; }
 .publish-dialog form p { margin: 0; }
+.resume-import-dialog { width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; scroll-padding-top: 118px; }
+.resume-import-toolbar { position: sticky; top: 0; z-index: 1; display: grid; gap: 6px; margin-top: 12px; padding: 10px 0; background: #fff; border-bottom: 1px solid #e2e8e4; }
+.resume-import-toolbar p { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; }
+.resume-import-toolbar p span { color: #52645d; }
+.resume-import-toolbar button { min-height: 36px; }
+.resume-import-item { min-width: 0; display: grid; gap: 8px; align-content: start; padding: 10px; border: 1px solid #e2e8e4; border-radius: 6px; }
+.resume-import-item-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; font-weight: 600; }
+.resume-import-item-header label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.resume-import-item-state { color: #52645d; text-transform: capitalize; font-size: 10px; }
+.resume-import-item-state[data-state="accepted"] { color: #245a50; }
+.resume-import-item-state[data-state="rejected"] { color: #8b2d25; }
+.resume-import-item-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.resume-import-item button { min-height: 30px; }
+.resume-import-dialog > .publish-actions { margin-top: 16px; }
+.resume-import-review { display: grid; gap: 12px; margin-top: 16px; }
+.resume-import-review h3, .resume-import-review p { margin: 0; }
+.resume-import-review summary { cursor: pointer; padding: 10px; }
+.resume-import-review summary small { color: #52645d; }
+.resume-import-review details > .field-grid { padding: 0 10px 10px; }
+.resume-import-confirm { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .storage-dialog h3 { margin: 16px 0 0; font-size: 14px; }
 .resume-version-list { display: grid; gap: 5px; padding-left: 20px; font-size: 12px; }
 .resume-version-list li > * + * { margin-left: 8px; }
