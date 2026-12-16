@@ -357,18 +357,20 @@ function App() {
       <aside className="editor-panel" id="editor-panel" aria-labelledby="editor-heading">
         <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
 
+        <div className="draft-actions">
+          <DrivePanel showVersions={view === 'resume'} key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
+            onExpired={onDriveExpired}
+            hasSavedDraft={hasLocalDraft(draft, account)}
+            normalizeProfile={saved => loadProfile({ ...saved, blankDraft: draft === 'blank' })}
+            onReplace={saved => {
+              const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
+              return saveProfile(next) && next
+            }}
+            onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
+          {view === 'resume' && <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>}
+        </div>
+
         <div hidden={view !== 'resume'}>
-          <div className="draft-actions">
-            <DrivePanel key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
-              onExpired={onDriveExpired}
-              hasSavedDraft={hasLocalDraft(draft, account)}
-              onReplace={saved => {
-                const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
-                return saveProfile(next) && next
-              }}
-              onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
-            <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>
-          </div>
           <div className="draft-actions">
             <select aria-label="Resume draft" value={draft} onChange={event => changeDraft(event.target.value)}>
               <option value="existing">Existing draft</option>

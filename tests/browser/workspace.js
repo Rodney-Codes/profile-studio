@@ -100,7 +100,9 @@ export const test = base.extend({
       return json({ error: 'Unexpected Drive request' }, 500)
     })
     await use({
-      seed(key, data) { files.set(key, makeRecord(key, data)) },
+      seed(key, data) {
+        files.set(key, { ...makeRecord(key, data), version: String(Number(files.get(key)?.version ?? 0) + 1) })
+      },
       data(key) { return files.get(key)?.data },
     })
   }, { auto: true }],

@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import DraftConflictReview from './DraftConflictReview'
 import { historyVersions, resumeSnapshot, saveResumeVersion } from './resumeHistory'
 import { draftFingerprint as fingerprint, isDriveDraft as isDraft, saveDraftSyncAnchor as saveAnchor } from './profileDrafts'
 
@@ -7,8 +8,10 @@ function readAnchor(key) {
   catch { return null }
 }
 
-export default function DrivePanel({ store, draft, profile, hasSavedDraft, onReplace, onRestore, onExpired }) {
+export default function DrivePanel({ store, draft, profile, hasSavedDraft, onReplace, onRestore, onExpired, showVersions, normalizeProfile }) {
   const dialog = useRef(null)
+  const working = useRef(false)
+  const [showConflict, setShowConflict] = useState(false)
   const [baseline, setBaseline] = useState(null)
   const [conflict, setConflict] = useState(null)
   const [versions, setVersions] = useState([])
@@ -17,9 +20,12 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const profileText = JSON.stringify(profile)
+  const latestProfileText = useRef(profileText)
+  useLayoutEffect(() => { latestProfileText.current = profileText }, [profileText])
   const draftKey = `resume-portfolio-${draft}`
   const account = store?.user.permissionId
   const anchorKey = `folio-sync:${account}:${draft}`
+  const conflictKey = anchorKey + ':conflict'
 
   function report(cause) {
     if (cause.code === 'expired') onExpired(store)
@@ -27,31 +33,58 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     setError(cause.message)
   }
 
+  function beginWork() {
+    if (working.current) return false
+    working.current = true
+    setBusy(true)
+    setError('')
+    return true
+  }
+
+  function finishWork() {
+    working.current = false
+    setBusy(false)
+  }
+
+  async function writeDraft(expected, resolved) {
+    try {
+      const next = resolved ?? profile
+      const record = await store.write(draftKey, { schema: 1, profile: next }, expected)
+      const saved = resolved ? onReplace(resolved) : next
+      if (!saved) throw new Error('The draft was saved to Drive, but this browser could not save a local copy.')
+      const local = JSON.stringify(saved)
+      await saveAnchor(anchorKey, record, local, account)
+      setBaseline({ record, local })
+      setConflict(null)
+      setPaused(false)
+      setStatus('Draft synced.')
+    } catch (cause) {
+      if (cause.code === 'conflict') {
+        setPaused(true)
+        try { setConflict(await store.read(draftKey) ?? { deleted: true }) }
+        catch (readError) { report(readError) }
+      } else report(cause)
+    } finally {
+      finishWork()
+    }
+  }
+
+  function syncNow() {
+    if (conflict) return openConflict()
+    if (!baseline || (baseline.record && baseline.local === profileText)) return checkDrive()
+    if (beginWork()) return writeDraft(baseline.record)
+  }
+
+  const autoSync = useEffectEvent(() => {
+    if (!conflict && !paused && baseline && baseline.local !== profileText && beginWork()) {
+      void writeDraft(baseline.record)
+    }
+  })
   useEffect(() => {
     if (!store || !baseline || busy || paused || conflict || baseline.local === profileText) return
-    const timer = setTimeout(async () => {
-      setBusy(true)
-      try {
-        const remote = await store.write(draftKey, { schema: 1, profile: JSON.parse(profileText) }, baseline.record)
-        await saveAnchor(anchorKey, remote, profileText, account)
-        setBaseline({ record: remote, local: profileText })
-        setStatus('Draft synced.')
-        setError('')
-      } catch (cause) {
-        if (cause.code === 'conflict') {
-          try { setConflict(await store.read(draftKey) ?? { deleted: true }) }
-          catch (readError) { setError(readError.message) }
-        } else {
-          if (cause.code === 'expired') onExpired(store)
-          setError(cause.message)
-        }
-        setPaused(true)
-      } finally {
-        setBusy(false)
-      }
-    }, 1000)
+    const timer = setTimeout(() => { void autoSync() }, 1000)
     return () => clearTimeout(timer)
-  }, [store, baseline, profileText, draftKey, anchorKey, account, busy, paused, conflict, onExpired])
+  }, [store, baseline, profileText, busy, paused, conflict])
 
   async function acceptRemote(remote) {
     if (!isDraft(remote?.data)) throw new Error('The saved draft is unavailable or uses an unsupported format.')
@@ -70,9 +103,15 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     const anchor = readAnchor(anchorKey) ?? (prior?.id === remote?.id ? prior : null)
     setVersions(historyVersions(history))
     if (remote && JSON.stringify(remote.data.profile) !== profileText) {
+      try {
+        if (sessionStorage.getItem(conflictKey)) {
+          setConflict(remote)
+          return
+        }
+      } catch { /* Drive sync also works without session storage. */ }
       const matchesAnchor = anchor?.id === remote.id && anchor.hash === await fingerprint(profileText)
       if (!active()) return
-      if (!hasSavedDraft || matchesAnchor) {
+      if ((!hasSavedDraft || matchesAnchor) && latestProfileText.current === profileText) {
         await acceptRemote(remote)
       } else if (anchor?.id === remote.id && anchor.version === remote.version) {
         setBaseline({ record: remote, local: null })
@@ -109,30 +148,26 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     return () => { active = false }
   }, [store, draft, draftKey])
 
-  async function keepDevice() {
-    setBusy(true)
-    setError('')
+  function openConflict() {
+    setShowConflict(true)
+    if (!dialog.current.open) dialog.current.showModal()
+  }
+
+  useEffect(() => {
+    if (conflict) openConflict()
     try {
-      const record = await store.write(draftKey, { schema: 1, profile }, conflict.deleted ? null : conflict)
-      await saveAnchor(anchorKey, record, profileText, account)
-      setBaseline({ record, local: profileText })
-      setPaused(false)
-      setConflict(null)
-      setStatus('This device’s draft is now synced.')
-    } catch (cause) {
-      report(cause)
-      if (cause.code === 'conflict') {
-        try { setConflict(await store.read(draftKey) ?? { deleted: true }) }
-        catch (readError) { setError(readError.message) }
-      }
-    } finally {
-      setBusy(false)
-    }
+      if (conflict) sessionStorage.setItem(conflictKey, '1')
+      else if (baseline && !paused) sessionStorage.removeItem(conflictKey)
+    } catch { /* Keep the review in memory if session storage is unavailable. */ }
+  }, [baseline, conflict, conflictKey, paused])
+
+  function resolveConflict(merged) {
+    if (!beginWork()) return
+    return writeDraft(conflict.deleted ? null : conflict, merged)
   }
 
   async function checkDrive() {
-    setBusy(true)
-    setError('')
+    if (!beginWork()) return
     try {
       const remote = await store.read(draftKey)
       const history = await store.read(`resume-history-${draft}`)
@@ -148,7 +183,7 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
         return
       }
       if (remote && (remote.id !== baseline?.record?.id || remote.version !== baseline?.record?.version)) {
-        if (profileText === baseline?.local) await acceptRemote(remote)
+        if (latestProfileText.current === baseline?.local) await acceptRemote(remote)
         else setConflict(remote)
         return
       }
@@ -157,14 +192,12 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     } catch (cause) {
       report(cause)
     } finally {
-      setBusy(false)
+      finishWork()
     }
   }
 
   async function saveVersion() {
-    if (!store || busy) return
-    setBusy(true)
-    setError('')
+    if (!store || !beginWork()) return
     try {
       const snapshot = resumeSnapshot(profile)
       const { createResumePdf } = await import('./createResumePdf')
@@ -176,7 +209,7 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
       if (cause.code === 'expired') onExpired(store)
       setError(cause.message)
     } finally {
-      setBusy(false)
+      finishWork()
     }
   }
 
@@ -187,11 +220,27 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
     } else setError('The browser could not save the restored draft.')
   }
 
+  const syncMessage = conflict?.deleted ? 'The Drive draft was removed.'
+    : conflict ? 'Review the differences before syncing.'
+    : busy ? 'Working...'
+      : paused ? 'Sync paused. ' + error
+        : !baseline ? 'Checking Drive...'
+          : baseline.record && baseline.local === profileText ? 'Synced to Google Drive.'
+            : 'Saved on this device.'
+
   return <>
-    <button className="text-button" type="button" onClick={() => dialog.current.showModal()}>Resume versions</button>
-    <dialog ref={dialog} className="publish-dialog storage-dialog" aria-labelledby="storage-heading">
-      <h2 id="storage-heading">Resume versions</h2>
-      <p>Keep up to five versions of the résumé in this workspace.</p>
+    <button className="editor-action editor-action-secondary" type="button" onClick={syncNow}
+      disabled={!store || busy || (!baseline && !paused && !conflict)}>
+      {conflict ? 'Resolve sync conflict' : 'Sync now'}
+    </button>
+    {showVersions && <button className="text-button" type="button" onClick={() => {
+      setShowConflict(false)
+      dialog.current.showModal()
+    }}>Resume versions</button>}
+    <span className="draft-sync-status" role="status">{syncMessage}</span>
+    <dialog ref={dialog} className={`publish-dialog storage-dialog${conflict ? ' draft-conflict-dialog' : ''}`} aria-labelledby="storage-heading">
+      <h2 id="storage-heading">{showConflict ? 'Sync draft' : 'Resume versions'}</h2>
+      {!showConflict && <p>Keep up to five versions of the résumé in this workspace.</p>}
       <div className="publish-actions">
         {store && <button type="button" className="text-button" disabled={busy || Boolean(conflict) || (!baseline && !error)}
           onClick={checkDrive}>Check for changes</button>}
@@ -199,14 +248,15 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
       {!store && <p>Sign in to see and save versions.</p>}
       {store && <p>{busy || (!baseline && !conflict && !error) ? 'Working…' : status}</p>}
       {error && <p role="alert">{error}</p>}
-      {conflict && <div className="publish-actions">
-        <p>{conflict.deleted ? 'The synced draft was removed.' : 'Both copies have changes. Choose the draft to continue editing.'}</p>
-        {!conflict.deleted && <button type="button" className="text-button" disabled={busy} onClick={async () => {
-          try { await acceptRemote(conflict); setError('') } catch (cause) { report(cause) }
-        }}>Use synced draft</button>}
-        <button type="button" className="text-button" disabled={busy} onClick={keepDevice}>Sync this device’s draft</button>
+      {conflict?.deleted && <div className="publish-actions">
+        <p>The synced draft was removed.</p>
+        <button className="text-button" type="button" disabled={busy} onClick={() => resolveConflict()}>Restore this device?s draft to Drive</button>
       </div>}
-      {store && baseline && !conflict && <>
+      {conflict && !conflict.deleted && (isDraft(conflict.data)
+        ? <DraftConflictReview key={conflict.id + ':' + conflict.version} device={profile}
+          drive={normalizeProfile(conflict.data.profile)} busy={busy} onApply={resolveConflict} />
+        : <p role="alert">The Drive draft uses an unsupported format.</p>)}
+      {!showConflict && store && baseline && !conflict && <>
         <p>Save a PDF and an editable copy of the current résumé.</p>
         <button type="button" className="editor-action" disabled={busy} onClick={saveVersion}>Save Version</button>
         {versions.length > 0 && <ol className="resume-version-list">

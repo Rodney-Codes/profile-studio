@@ -13,6 +13,8 @@ Choose **Start from scratch** in the resume editor to open a separate blank draf
 
 Click an editable element in the portfolio preview to open and focus its editor control. Click an editor field or section heading to bring its preview into view.
 
+**Sync now** is available in both editors and saves their shared draft to Google Drive. Wait for **Synced to Google Drive** before continuing on another device. If both copies have changes, choose which copy to keep.
+
 **Preview Portfolio** opens the current draft at full browser width in a separate tab. It updates while the editor stays open.
 
 **Publish Portfolio Website** can prepare a ZIP or deploy to GitHub Pages or Cloudflare Pages. Include a local PDF or link to an individual Google Drive PDF shared with visitors.

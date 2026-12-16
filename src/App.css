@@ -18,9 +18,10 @@
 .editor-action { background: #285f55; border: 0; color: white; border-radius: 7px; padding: 9px 14px; font-size: 12px; font-weight: 600; text-decoration: none; }
 .editor-action:enabled:hover, a.editor-action:hover { background: #214e46; }
 .editor-action-secondary { background: #fff; color: #285f55; box-shadow: inset 0 0 0 1px #a8c5bc; }
-a.editor-action-secondary:hover { background: #edf5f1; }
+.editor-action-secondary:enabled:hover, a.editor-action-secondary:hover { background: #edf5f1; }
 .editor-action:disabled { opacity: .55; cursor: default; }
 .draft-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+.draft-sync-status { order: 1; flex-basis: 100%; font-size: 12px; color: #40534d; }
 .photo-actions { margin-bottom: 0; }
 .portrait-size { display: grid; gap: 8px; margin: 0; padding: 10px 0 0; border: 0; border-top: 1px solid #e9eeeb; }
 .portrait-size legend { padding: 0 6px 0 0; color: #40534d; font-size: 12px; font-weight: 600; }
@@ -226,3 +227,14 @@ a.editor-action-secondary:hover { background: #edf5f1; }
   font-size: 14px;
 }
 .sign-in-card .sign-in-error { color: #8b2d25; }
+
+.draft-conflict-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+.draft-conflict-review { margin-bottom: 12px; }
+.draft-conflict-navigation { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin: 12px 0; font-size: 12px; }
+.draft-conflict-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.draft-conflict-values legend { margin-bottom: 8px; font-weight: 700; overflow-wrap: anywhere; }
+.draft-conflict-values label { min-width: 0; padding: 10px; border: 1px solid #dce3dd; border-radius: 8px; background: #f6f8f6; }
+.draft-conflict-values label:has(input:checked) { border-color: #285f55; background: #edf5f1; }
+.draft-conflict-values label span { font-size: 13px; font-weight: 700; }
+.draft-conflict-values input { accent-color: #285f55; }
+.draft-conflict-values pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; }
