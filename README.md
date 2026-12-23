@@ -30,6 +30,8 @@ npm run dev
 
 ## Repository layout
 
+See the [development map](docs/development.md) for source entry points and focused checks by task.
+
 - `src/` contains the editor, templates, and browser-side integrations.
 - `pages/` contains the secondary HTML entry points for portfolio previews and resume exports. The main Vite entry point is `index.html`.
 - `server/` contains the production HTTP server and publishing APIs.
