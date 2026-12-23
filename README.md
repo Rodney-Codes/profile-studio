@@ -65,6 +65,8 @@ Copy **.env.example** to **.env.local** and set the real editor URL for `FOLIO_P
 
 ## Regression tests
 
+For focused local browser checks and an editor launcher, see [local validation](docs/development.md#local-validation).
+
 ```sh
 npm test
 npx playwright install chromium

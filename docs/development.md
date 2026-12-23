@@ -22,13 +22,19 @@ Paths below use `src/` for browser code and `tests/browser/` for browser specs u
 | Portfolio editor, linked sources, and template | `DataPortfolioEditor.jsx`; `resumeConnections.js` → `makeResumeConnections`; `templates.js` → `portfolioData`. `PortfolioFrame.jsx`, `portfolio-preview.jsx`, and `portfolioNavigation.js` handle preview and navigation. Start in the relevant section editor before opening the full template in `imported/format2/upstream/App.tsx`. | `portfolio.spec.js` and `tests/unit/resume.test.js` |
 | ZIP export and publishing | `PublishPortfolio.jsx` → `exportWebsite`; `exportPortfolioWebsite.js` → `buildPortfolioWebsite`. `published-portfolio.jsx` is the static runtime bundled by `build/siteExportRuntime.js`. Start in `server/publishing/*Routes.js` for OAuth or status and `*Publisher.js` for deployment. | `publishing.spec.js` and `tests/unit/publishing.test.js` |
 
-Run one unit file with `node --test tests/unit/resume.test.js` or `node --test tests/unit/publishing.test.js`. For a browser row, substitute its spec in `npm run test:browser -- tests/browser/resume.spec.js` and add `--grep "test name"` if useful. Playwright uses mocked providers and starts a production build on port 5190 even for a single spec. CI runs lint, unit tests, and the whole browser suite.
+## Local validation
+
+- Run one unit file with `node --test tests/unit/resume.test.js` or `node --test tests/unit/publishing.test.js`. For a focused browser check, run `npm run test:browser:dev -- tests/browser/resume.spec.js --grep "export"`. Substitute the spec and filter for the current change.
+- For repeated browser checks, keep `npm run dev:browser` running in a separate terminal. The test runner verifies the checkout and fixture configuration on loopback ports 5191–5193 before reusing a server. Otherwise it starts and closes its own Vite instance. Regular editor servers use local provider settings and are ineligible for browser-test reuse.
+- Run `npm run test:browser` for releases and changes to routing, bundling, deployments, publishing, or integrations. It builds and starts the Node server on port 5190 and includes the production routing check. CI continues to run lint, unit tests, and the full production browser suite. Group related checks into one run so they share a build.
+- `npm run studio` starts the local editor and opens the default browser. It reuses compatible instances started by the launcher. Use Ctrl+C in the terminal that started the instance to stop it. The launcher uses a local HTTP `FOLIO_PUBLIC_ORIGIN` when configured, otherwise `http://127.0.0.1:5173`. Restart after changing environment settings. `npm run dev` remains available for manual Vite use.
 
 ## Technical decisions and open checks
 
 - Preserve stable source references through section renames and reordering. Draft writes use account-specific keys and Drive revision checks. Keep draft sync, explicit resume-version saves, and public site deployment separate.
 - The live resume uses the browser's HTML renderer, while direct PDF export separately converts that HTML to PDF. Precise visual parity remains an open question. Compare real output if changing typography or rendering. PDF import currently uses a text layer, and the image-only regression expects the draft to stay intact.
-- Live OAuth and deployment behavior require a separate provider smoke check when those paths change. The mocked suite verifies app behavior and API contracts. The existing build-per-browser-run workflow remains in place.
+- Live OAuth and deployment behavior require a separate provider smoke check when those paths change. The mocked suite verifies app behavior and API contracts.
+- Windows teardown remains open. In the Codex shell, the production route test passed and port 5190 closed, but the command session required an interrupt. If it recurs, compare process exit in a normal Windows terminal and CI before changing the Playwright server lifecycle.
 
 ## Handoff
 

@@ -5,12 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "studio": "node scripts/local-studio.js open",
+    "dev:browser": "node scripts/local-studio.js serve-tests",
     "start": "node server/index.js",
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "node --test tests/unit/*.test.js",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "test:browser:dev": "node scripts/local-studio.js test"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.32",

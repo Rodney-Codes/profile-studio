@@ -16,7 +16,7 @@ Keep saved drafts and resume-to-portfolio connections compatible. Preserve sign-
 
 ## Work and verify
 
-- Use `npm run dev` locally, `npm run lint` for lint, and `npm test` for unit tests. A focused browser run is `npm run test:browser -- tests/browser/resume.spec.js --grep "export"`. It still builds and starts the production server on port 5190. For production validation use `npm run build` and `npm start`.
+- Use `npm run lint` for lint, `npm test` for unit tests, and `npm run test:browser:dev -- tests/browser/resume.spec.js --grep "export"` for routine browser checks. See [local validation](docs/development.md#local-validation) for server reuse and the production workflow.
 - Start with the smallest relevant check. Keep required CI regression checks and verify production when changes affect routing, bundling, deployments, or integrations. For documentation-only edits, check links and the diff. Do not run production builds or browser suites.
 - Search with path-scoped `rg` or `git ls-files` and read relevant line ranges. Skip dependencies, generated output, test artifacts, lockfiles, and large data/assets unless the task needs them. Reuse unchanged findings. Keep logs to the failing assertion, relevant lines, and exit status.
 - Prefer narrow changes and existing patterns. Avoid unsolicited refactoring, web searches, and subagents. Answer conceptual questions without editing unless implementation is requested. Retry a failed command only with a revised hypothesis or changed prerequisite. After three unsuccessful attempts at the same issue, report the blocker, evidence, and next step.

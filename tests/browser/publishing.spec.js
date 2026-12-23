@@ -79,7 +79,8 @@ for (const provider of ['github', 'cloudflare']) {
   })
 }
 
-test('production routes serve the editor, preview, resume export and publishing APIs', async ({ request }) => {
+test('production routes serve the editor, preview, resume export and publishing APIs', async ({ request }, testInfo) => {
+  test.skip(testInfo.config.metadata.developmentServer === true, 'Requires the built Node server.')
   for (const [path, match] of [
     ['/resume', /id="root"/],
     ['/portfolio', /id="root"/],
