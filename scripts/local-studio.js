@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -43,15 +43,20 @@ async function probeServer(origin, identity) {
   }
 }
 
-async function getServer(origins, forTests) {
-  const identity = await serverIdentity(forTests)
-  const probes = await Promise.all(origins.map(async origin => ({ origin, match: await probeServer(origin, identity) })))
-  const reused = probes.find(({ match }) => match === true)?.origin
-  if (reused) {
-    console.log(`Reusing verified Folio Studio at ${reused}`)
-    return { origin: reused }
-  }
+function reuseServer(origin) {
+  console.log(`Reusing verified Folio Studio at ${origin}`)
+  return { origin }
+}
 
+async function getServer(origins, command) {
+  const forTests = command !== 'open'
+  const reusableIdentity = await serverIdentity(forTests)
+  const probes = await Promise.all(origins.map(async origin => ({ origin, match: await probeServer(origin, reusableIdentity) })))
+  const reused = probes.find(({ match }) => match === true)?.origin
+  if (reused) return reuseServer(reused)
+
+  // One-shot servers can verify their own startup without advertising a reusable identity.
+  const identity = command === 'test' ? `${reusableIdentity}:${randomUUID()}` : reusableIdentity
   for (const { origin, match } of probes) {
     if (match === false) continue
     const { hostname, port } = new URL(origin)
@@ -85,7 +90,9 @@ async function getServer(origins, forTests) {
       return { origin, server }
     } catch (error) {
       await server.close()
-      if (error.message !== `Port ${port || 80} is already in use`) throw error
+      if (error.code !== 'EADDRINUSE' && error.message !== `Port ${port || 80} is already in use`) throw error
+      // A persistent server may have won the bind race since the initial probes.
+      if (forTests && await probeServer(origin, reusableIdentity)) return reuseServer(origin)
     }
   }
   throw new Error(`No compatible Folio Studio server and no free port at ${origins.join(', ')}.`)
@@ -116,7 +123,7 @@ async function run() {
   if (command === 'test' && args.some(arg => arg.startsWith('-c') || arg === '--config' || arg.startsWith('--config='))) {
     throw new Error('test:browser:dev uses playwright.dev.config.js.')
   }
-  const { origin, server } = await getServer(forTests ? testOrigins : [editorOrigin()], forTests)
+  const { origin, server } = await getServer(forTests ? testOrigins : [editorOrigin()], command)
   try {
     if (command === 'open') {
       await openBrowser(origin).catch(async error => {
@@ -133,7 +140,8 @@ async function run() {
     const require = createRequire(import.meta.url)
     const packagePath = require.resolve('@playwright/test/package.json')
     const cli = join(dirname(packagePath), require(packagePath).bin.playwright)
-    const child = spawn(process.execPath, [cli, 'test', '--config=playwright.dev.config.js', ...args], {
+    const outputDir = `test-results-dev/${randomUUID()}`
+    const child = spawn(process.execPath, [cli, 'test', '--config=playwright.dev.config.js', `--output=${outputDir}`, ...args], {
       stdio: 'inherit',
       env: { ...process.env, FOLIO_BROWSER_TEST_URL: origin },
     })
