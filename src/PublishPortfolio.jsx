@@ -3,7 +3,7 @@ import { publicHttpUrl } from './publicHttpUrl'
 import { useCloudflarePublishing } from './cloudflarePublishing'
 import { deploymentStatus, githubRequest, submitGithubPublish } from './githubPublishing'
 
-export default function PublishPortfolio({ draft, profile, getPreviewData, resumeExportUrl, uploadedPortrait }) {
+export default function PublishPortfolio({ draft, profile, getPreviewData, uploadedPortrait }) {
   const dialog = useRef(null)
   const [source, setSource] = useState('none')
   const [pdf, setPdf] = useState(null)
@@ -257,7 +257,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, resum
         {source === 'pdf' && <div className="field"><label htmlFor="publish-resume-pdf">Resume PDF</label>
           <input id="publish-resume-pdf" aria-describedby="publish-resume-help"
             type="file" accept="application/pdf,.pdf" required onChange={event => setPdf(event.target.files[0] ?? null)} />
-          <small id="publish-resume-help"><a href={resumeExportUrl} target="_blank" rel="noopener">Export your current resume</a> and choose the saved file here.</small>
+          <small id="publish-resume-help">Download your PDF from the Resume editor, then choose the saved file here.</small>
         </div>}
         {source === 'drive' && <div className="field"><label htmlFor="publish-drive-url">Google Drive PDF sharing link</label>
           <input id="publish-drive-url" aria-describedby="publish-drive-help"

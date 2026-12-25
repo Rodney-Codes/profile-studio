@@ -20,7 +20,7 @@ test('editor URLs require a verified session and support reload, history and sig
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('heading', { name: 'Sign in to Folio Studio' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Export Resume' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Download PDF' })).toHaveCount(0)
 })
 
 test('privacy policy is linked from the homepage and opens without signing in', async ({ page }) => {

@@ -26,7 +26,7 @@ npm install
 npm run dev
 ```
 
-**Export Resume** opens a print-ready copy of your current draft. Choose **Print / Save as PDF** to save it on your device. A published portfolio can serve the one PDF included in its site ZIP.
+**Download PDF** generates a resume PDF in your browser and saves it directly to your device without a print dialog. Folio Studio v1 supports English-language resumes, including accented names and common punctuation. Other writing systems and emoji are outside the v1 export scope. A published portfolio can serve the one PDF included in its site ZIP.
 
 ## Repository layout
 

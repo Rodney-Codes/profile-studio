@@ -17,8 +17,9 @@ import { loadProfile, portfolioData } from './templates'
 import { numberTemplates } from './numberTemplates'
 import { clearDriveSession, connectDrive, googleClientId, hasDriveSession, loadGoogleIdentity, restoreDriveSession } from './driveStorage'
 import { useDrivePortrait } from './drivePortrait'
+import DownloadResume from './DownloadResume'
 import { editorDocumentChannel } from './editorDocumentChannel'
-import { editorPaths, portfolioPreviewPath, privacyPolicyPath, resumeExportPath } from './studioPaths.js'
+import { editorPaths, portfolioPreviewPath, privacyPolicyPath } from './studioPaths.js'
 
 const portfolioTemplates = numberTemplates({
   data: { Editor: DataPortfolioEditor, previewUrl: portfolioPreviewPath, getPreviewData: portfolioData },
@@ -61,7 +62,6 @@ function App() {
   const portfolioTemplate = Object.hasOwn(portfolioTemplates, profile.portfolioTemplate) ? profile.portfolioTemplate : 'data'
   const { label: templateLabel, Editor: PortfolioEditor, previewUrl, getPreviewData } = portfolioTemplates[portfolioTemplate]
   const documentHash = `#editor=${documentId}`
-  const resumeExportUrl = `${resumeExportPath}${documentHash}`
   const portfolioProfile = preparePortfolio(profile)
   const lockWorkspace = useCallback(() => {
     clearDriveSession()
@@ -114,7 +114,7 @@ function App() {
   }, [drive, onDriveExpired])
 
   const sendDocuments = useEffectEvent(() => {
-    documents.current?.postMessage({ profile: portfolioProfile, uploadedPortrait: portrait?.url, resumeExportUrl })
+    documents.current?.postMessage({ profile: portfolioProfile, uploadedPortrait: portrait?.url })
   })
   useEffect(() => {
     if (!drive) return
@@ -127,7 +127,7 @@ function App() {
       documents.current = null
     }
   }, [documentId, drive])
-  useEffect(() => { if (drive) sendDocuments() }, [documentId, drive, portfolioProfile, portrait, resumeExportUrl])
+  useEffect(() => { if (drive) sendDocuments() }, [documentId, drive, portfolioProfile, portrait])
 
   useEffect(() => {
     const dialog = draftChoiceDialog.current
@@ -379,7 +379,7 @@ function App() {
               return saveProfile(next) && next
             }}
             onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
-          {view === 'resume' && <a className="editor-action" href={resumeExportUrl} target="_blank" rel="noopener">Export Resume</a>}
+          {view === 'resume' && <DownloadResume key={documentId} profile={profile} />}
         </div>
 
         <div hidden={view !== 'resume'}>
@@ -452,7 +452,7 @@ function App() {
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
             <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
-              getPreviewData={getPreviewData} resumeExportUrl={resumeExportUrl} uploadedPortrait={portrait?.url} />
+              getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} />
           </div>
           <details className="resume-design-picker">
             <summary>Portfolio templates <small>{templateLabel}</small></summary>
@@ -478,7 +478,7 @@ function App() {
             ? <ResumeFrame key={draft} profile={profile} />
             : portfolioProfile.resumeCompilation
               ? <PortfolioFrame key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile}
-                previewUrl={previewUrl} getPreviewData={getPreviewData} selection={previewSelection} resumeExportUrl={resumeExportUrl}
+                previewUrl={previewUrl} getPreviewData={getPreviewData} selection={previewSelection}
                 uploadedPortrait={portrait?.url}
                 onSelect={key => setEditorSelection({ key })} />
               : <p className="compile-preview-empty">Your portfolio preview will appear after you add resume content.</p>}

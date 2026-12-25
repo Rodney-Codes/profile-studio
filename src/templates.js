@@ -1,6 +1,7 @@
 import { escapeHtml, inlineText, renderBody } from './resumeText'
 import documentTemplate from './imported/resume/document.html?raw'
 import resumeStyles from './imported/resume/resume.css?raw'
+import { resumeFontCss } from './resumeFonts'
 import { compileResumeSections, headingLevels, headingStyles, importLegacyBlocks } from './resumeModel'
 import { formattingCss, localFormattingCss } from './resumeFormatSettings'
 import { resolveResumeDesign, resumeDesigns } from './resumeDesigns'
@@ -125,7 +126,7 @@ export function resumeDocument(profile) {
     .filter(Boolean).join(' | ')
   const body = profile.blocks.map((block, index) => renderBlock(block, profile.headingStyles, index)).join('')
   const design = resumeDesigns[resolveResumeDesign(profile.resumeDesign)]
-  const styles = [resumeStyles, blockStyles, design.css, formattingCss(profile.formatting), localFormattingCss(profile)].join('\n')
+  const styles = [resumeFontCss, resumeStyles, blockStyles, design.css, formattingCss(profile.formatting), localFormattingCss(profile)].join('\n')
   const parts = {
     STYLES: `<meta name="viewport" content="width=device-width"><style>${styles}</style>`,
     BODY: `<header><h1>${escapeHtml(profile.name)}</h1><p class="resume-contact">${contact}</p></header>${body}`,

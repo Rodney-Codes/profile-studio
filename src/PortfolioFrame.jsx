@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-export default function PortfolioFrame({ profile, previewUrl, getPreviewData, selection, onSelect, resumeExportUrl, uploadedPortrait }) {
+export default function PortfolioFrame({ profile, previewUrl, getPreviewData, selection, onSelect, uploadedPortrait }) {
   const frame = useRef(null)
   const [ready, setReady] = useState(false)
 
@@ -19,9 +19,8 @@ export default function PortfolioFrame({ profile, previewUrl, getPreviewData, se
     frame.current?.contentWindow.postMessage({
       type: 'studio-preview',
       data: getPreviewData(profile, uploadedPortrait),
-      resumeExportUrl,
     }, location.origin)
-  }, [ready, profile, getPreviewData, resumeExportUrl, uploadedPortrait])
+  }, [ready, profile, getPreviewData, uploadedPortrait])
 
   useEffect(() => {
     if (ready && selection) {

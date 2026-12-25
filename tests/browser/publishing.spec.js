@@ -79,13 +79,12 @@ for (const provider of ['github', 'cloudflare']) {
   })
 }
 
-test('production routes serve the editor, preview, resume export and publishing APIs', async ({ request }, testInfo) => {
+test('production routes serve the editor, portfolio preview and publishing APIs', async ({ request }, testInfo) => {
   test.skip(testInfo.config.metadata.developmentServer === true, 'Requires the built Node server.')
   for (const [path, match] of [
     ['/resume', /id="root"/],
     ['/portfolio', /id="root"/],
     ['/portfolio/preview', /id="app"/],
-    ['/resume-export.html', /class="export-toolbar"/],
   ]) {
     const response = await request.get(path)
     expect(response.status(), path).toBe(200)
@@ -93,6 +92,7 @@ test('production routes serve the editor, preview, resume export and publishing 
   }
   expect((await request.get('/healthz')).status()).toBe(204)
   expect((await request.get('/missing-route')).status()).toBe(404)
+  expect((await request.get('/resume-export.html')).status()).toBe(404)
   for (const provider of ['github', 'cloudflare']) {
     const session = await request.get('/api/' + provider + '/session')
     expect(session.ok()).toBe(true)

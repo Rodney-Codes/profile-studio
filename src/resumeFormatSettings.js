@@ -1,12 +1,12 @@
 import { headingLevels } from './resumeModel'
 
 export const fonts = {
-  helvetica: { label: 'Helvetica / Arial', css: 'Helvetica, Arial, sans-serif' },
-  calibri: { label: 'Calibri', css: 'Calibri, "Segoe UI", sans-serif' },
-  georgia: { label: 'Georgia', css: 'Georgia, serif' },
-  times: { label: 'Times New Roman', css: '"Times New Roman", Times, serif' },
-  palatino: { label: 'Palatino', css: '"Palatino Linotype", Palatino, Georgia, serif' },
-  courier: { label: 'Courier New', css: '"Courier New", Courier, monospace' },
+  helvetica: { label: 'Arimo (Arial style)', css: 'Arimo, sans-serif' },
+  calibri: { label: 'Carlito (Calibri style)', css: 'Carlito, sans-serif' },
+  georgia: { label: 'Gelasio (Georgia style)', css: 'Gelasio, serif' },
+  times: { label: 'Tinos (Times New Roman style)', css: 'Tinos, serif' },
+  palatino: { label: 'Alegreya (Palatino style)', css: 'Alegreya, serif' },
+  courier: { label: 'Cousine (Courier New style)', css: 'Cousine, monospace' },
 }
 
 export const textRoles = [

@@ -1,4 +1,32 @@
+import { readFile } from 'node:fs/promises'
 import { test, expect, signIn, exampleProfile } from './workspace.js'
+
+async function downloadPdf(page) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download PDF' }).click(),
+  ])
+  const bytes = await readFile(await download.path())
+  expect(bytes.subarray(0, 5).toString()).toBe('%PDF-')
+  return { bytes, filename: download.suggestedFilename() }
+}
+
+async function readPdf(bytes, inspectPage) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0, useSystemFonts: false, fontExtraProperties: Boolean(inspectPage) })
+  try {
+    const pdf = await task.promise
+    const pages = []
+    for (let number = 1; number <= pdf.numPages; number += 1) {
+      const page = await pdf.getPage(number)
+      const { items } = await page.getTextContent()
+      pages.push({ items, annotations: await page.getAnnotations(), ...await inspectPage?.(page, items) })
+    }
+    return pages
+  } finally {
+    await task.destroy()
+  }
+}
 
 test('resume blocks support formatting, subheadings, order, and live preview', async ({ page }) => {
   await signIn(page)
@@ -63,7 +91,7 @@ test('resume blocks support formatting, subheadings, order, and live preview', a
   await expect(fontSize).toHaveValue('18')
 })
 
-test('inline emphasis is visible while editing and survives undo, sync and export', async ({ page, context, drive }) => {
+test('inline emphasis is visible while editing and survives undo, sync and export', async ({ page, drive }) => {
   const profile = {
     ...exampleProfile,
     blocks: exampleProfile.blocks.map(block => block.id === 'summary'
@@ -116,10 +144,8 @@ test('inline emphasis is visible while editing and survives undo, sync and expor
   await summary.locator(':scope > details > summary').click()
   await expect(body.locator('strong em u')).toHaveText('Shared emphasis')
 
-  const opened = context.waitForEvent('page')
-  await page.getByRole('link', { name: 'Export Resume' }).click()
-  const exportTab = await opened
-  await expect(exportTab.locator('[data-folio-size="110"] strong em u s')).toHaveText('Shared emphasis')
+  const { bytes } = await downloadPdf(page)
+  expect((await readPdf(bytes)).flatMap(page => page.items).map(item => item.str).join(' ')).toContain('Shared emphasis')
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Portfolio' }).click()
   const portfolio = page.frameLocator('iframe[title="Portfolio preview"]')
   await expect(portfolio.locator('#intro [data-folio-size="110"] strong em u s')).toHaveText('Shared emphasis')
@@ -132,16 +158,94 @@ test('inline emphasis is visible while editing and survives undo, sync and expor
   await expect(portfolio.locator('#intro u')).toHaveText('Portfolio emphasis')
 })
 
-test('resume export opens the current document in a new tab', async ({ page, context, drive }) => {
-  drive.seed('resume-portfolio-blank', { schema: 1, profile: exampleProfile })
+test('resume downloads a PDF directly with selectable text and links in the correct positions', async ({ page, drive }) => {
+  const projectUrl = 'https://example.test/report'
+  const profile = {
+    ...exampleProfile,
+    blocks: exampleProfile.blocks.map((block, index) => {
+      if (index === 0) {
+        const paragraphs = Array.from({ length: 90 }, (_, line) => 'Resume paragraph ' + line)
+        return { ...block, body: [block.body, ...paragraphs].join('\n\n') }
+      }
+      return block.id === 'project-a' ? { ...block, url: projectUrl } : block
+    }),
+  }
+  drive.seed('resume-portfolio-blank', { schema: 1, profile })
   await signIn(page)
-  const opened = context.waitForEvent('page')
-  await page.getByRole('link', { name: 'Export Resume' }).click()
-  const exportTab = await opened
-  await expect(exportTab.getByRole('heading', { name: exampleProfile.name })).toBeVisible()
-  await expect(exportTab.getByRole('button', { name: 'Print / Save as PDF' })).toBeEnabled()
+  const { bytes, filename } = await downloadPdf(page)
+  expect(filename).toMatch(/^DT_.*\.pdf$/)
+  expect(page.context().pages()).toEqual([page])
+  await expect(page.frameLocator('iframe[title="Resume preview"]').locator('h1').first()).toHaveText(exampleProfile.name)
+  const pdf = await readPdf(bytes)
+  expect(pdf.length).toBeGreaterThan(1)
+  const text = pdf.flatMap(page => page.items).map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
+  expect(text.replace(/\s+/g, '')).toContain(exampleProfile.name.replace(/\s+/g, ''))
+  expect(text.indexOf(exampleProfile.email)).toBeGreaterThanOrEqual(0)
+  expect(text.indexOf(exampleProfile.email)).toBeLessThan(text.indexOf(exampleProfile.blocks[0].body))
+  expect(text.replace(/\s+/g, '')).toContain('Resumeparagraph89')
+  expect(pdf[0].items.some(item => item.str === 'Reporting dashboard')).toBe(false)
+  expect(text.replace(/\s+/g, '')).toContain(exampleProfile.blocks[0].body.replace(/\s+/g, ''))
+
+  for (const [label, url] of [['LinkedIn', exampleProfile.linkedin], [exampleProfile.email, 'mailto:' + exampleProfile.email],
+    ['Reporting dashboard', projectUrl]]) {
+    const matchesUrl = link => link.url === url || link.unsafeUrl === url
+    const pdfPage = pdf.find(page => page.annotations.some(matchesUrl))
+    const annotation = pdfPage?.annotations.find(matchesUrl)
+    expect(annotation, label).toBeDefined()
+    const [x1, y1, x2, y2] = annotation.rect
+    const textAtLink = pdfPage.items.filter(item => {
+      const [, , , , x, y] = item.transform
+      const middle = y + item.height / 4
+      return x < x2 && x + item.width > x1 && middle > y1 && middle < y2
+    }).map(item => item.str).join('')
+    expect(textAtLink, label).toContain(label)
+  }
   await page.getByRole('button', { name: 'Sign out' }).click()
-  await expect(exportTab.getByRole('button', { name: 'Print / Save as PDF' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Download PDF' })).toHaveCount(0)
+})
+
+test('resume PDF embeds the preview font and paints nested underlines and strikethroughs', async ({ page, drive }) => {
+  const phrase = 'DECORATED'
+  const profile = {
+    ...exampleProfile,
+    blocks: exampleProfile.blocks.map((block, index) => index === 0
+      ? { ...block, body: '<span data-folio-emphasis="15">' + phrase + '</span>', bodyStyle: { font: 'georgia' } }
+      : block),
+  }
+  drive.seed('resume-portfolio-blank', { schema: 1, profile })
+  await signIn(page)
+  const preview = page.frameLocator('iframe[title="Resume preview"]')
+  const decorated = preview.locator('strong em u s')
+  await expect(decorated).toHaveText(phrase)
+  await expect(decorated).toHaveCSS('font-family', 'Gelasio, serif')
+  const { bytes } = await downloadPdf(page)
+  const pdf = await readPdf(bytes, async (pdfPage, items) => {
+    const text = items.find(item => item.str === phrase)
+    if (!text) return { text: items.map(item => item.str).join('|') }
+    const { createCanvas } = await import('@napi-rs/canvas')
+    const viewport = pdfPage.getViewport({ scale: 3 })
+    const canvas = createCanvas(viewport.width, viewport.height)
+    const canvasContext = canvas.getContext('2d')
+    await pdfPage.render({ canvas, canvasContext, viewport, background: '#fff' }).promise
+    const { name: font, data: embeddedFont } = pdfPage.commonObjs.get(text.fontName)
+    const [left, baseline] = viewport.convertToViewportPoint(...text.transform.slice(4))
+    const width = Math.floor(text.width * viewport.scale)
+    const height = Math.ceil(text.height * viewport.scale)
+    const pixels = canvasContext.getImageData(Math.round(left + width * 0.15), Math.floor(baseline) - height,
+      Math.floor(width * 0.7), height + 6)
+    const darkRows = Array.from({ length: pixels.height }, (_, row) => {
+      const start = row * pixels.width * 4
+      let dark = 0
+      for (let offset = start; offset < start + pixels.width * 4; offset += 4) {
+        if (pixels.data[offset] < 90) dark += 1
+      }
+      return dark / pixels.width > 0.9 ? row : -1
+    }).filter(row => row !== -1)
+    return { font, fontBytes: embeddedFont?.length, darkRows }
+  })
+  expect(pdf[0].font, pdf[0].text).toBe('Gelasio-BoldItalic')
+  expect(pdf[0].fontBytes).toBeGreaterThan(0)
+  expect(Math.max(...pdf[0].darkRows) - Math.min(...pdf[0].darkRows)).toBeGreaterThan(5)
 })
 
 test('Drive version history generates a PDF, keeps five versions, and restores an editable copy', async ({ page, drive }) => {

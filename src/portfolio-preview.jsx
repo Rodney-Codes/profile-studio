@@ -49,7 +49,7 @@ export function EmbeddedPreview() {
       selectTarget(event)
     }
   }}>
-    <Format2 data={preview.data} resumeLink={{ href: preview.resumeExportUrl, label: 'Export Resume' }} />
+    <Format2 data={preview.data} />
   </div>
 }
 
@@ -72,7 +72,7 @@ export function StandalonePreview() {
       <span>Your portfolio is unpublished. This full-page layout may look different from the editor preview.</span>
     </aside>
     {preview?.profile.resumeCompilation
-      ? <Format2 data={portfolioData(preview.profile, preview.uploadedPortrait)} resumeLink={{ href: preview.resumeExportUrl, label: 'Export Resume' }} />
+      ? <Format2 data={portfolioData(preview.profile, preview.uploadedPortrait)} />
       : <main id="main" className="app-loading">
         <p>Open Preview Portfolio from a draft in the editor.</p>
         <a href={editorPaths.portfolio}>Go to the portfolio editor</a>

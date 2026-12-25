@@ -10,7 +10,7 @@ export const resumeDesigns = numberTemplates({
   modern: {
     description: 'Left aligned with blue accents',
     css: `
-      body { color: #172033; font-family: Calibri, "Segoe UI", Arial, sans-serif; }
+      body { color: #172033; font-family: Carlito, sans-serif; }
       body > header { border-left: 4pt solid #28528e; padding-left: 9pt; margin-bottom: 7pt; }
       body > header > h1 { text-align: left; font-size: 1.95em; font-variant: normal; letter-spacing: -0.3pt; color: #17345f; }
       body > header > .resume-contact { text-align: left; color: #42526b; }
@@ -25,7 +25,7 @@ export const resumeDesigns = numberTemplates({
   editorial: {
     description: 'Serif type with a centered header',
     css: `
-      body { color: #26221d; font-family: Georgia, "Times New Roman", serif; line-height: 1.2; }
+      body { color: #26221d; font-family: Gelasio, serif; line-height: 1.2; }
       body > header { border-bottom: 2.5pt double #85796c; padding-bottom: 5pt; margin-bottom: 6pt; }
       body > header > h1 { font-size: 2em; font-weight: normal; font-variant: normal; letter-spacing: -0.3pt; }
       body > header > .resume-contact { color: #5a5249; }

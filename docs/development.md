@@ -6,7 +6,7 @@ Read the row for the task at hand. Use the [README](../README.md) for setup, pro
 
 `index.html` → `src/main.jsx` → `src/App.jsx` owns sign-in, draft selection, editor navigation, and the shared profile. `src/studioPaths.js` defines editor and preview URLs. `server/index.js` serves the built editor and publishing APIs. `server/studioPages.js` maps the secondary pages. `vite.config.js` wires their development and build equivalents.
 
-Editor changes update the shared profile. `loadProfile` in `src/templates.js` normalizes saved data. `resumeDocument` renders resume HTML and `portfolioData` resolves the template data from the same profile. The embedded portfolio preview uses origin-checked messages. Standalone portfolio and PDF tabs receive the private draft over the session's document channel. Publishing builds a static site from the selected assets and resolved portfolio data.
+Editor changes update the shared profile. `loadProfile` in `src/templates.js` normalizes saved data. `resumeDocument` renders resume HTML and `portfolioData` resolves the template data from the same profile. The embedded portfolio preview uses origin-checked messages. The standalone portfolio preview receives the private draft over the session's document channel. Publishing builds a static site from the selected assets and resolved portfolio data.
 
 ## Find code and checks by task
 
@@ -16,7 +16,7 @@ Paths below use `src/` for browser code and `tests/browser/` for browser specs u
 | --- | --- | --- |
 | Resume editor, contact details, and rich text | `ResumeEditor.jsx` handles blocks and order. `App.jsx` handles contacts. `resumeModel.js` defines the block model, `InlineTextEditor.jsx` edits rich text, and `resumeText.js` serializes and renders inline marks. | `resume.spec.js` and `tests/unit/resume.test.js` |
 | Live resume rendering and template styles | `templates.js` → `resumeDocument`. `ResumeFrame.jsx` → `updatePreview` updates the existing frame while preserving scroll. See `resumeDesigns.js`, `resumeFormatSettings.js`, and `imported/resume/` for template and formatting rules. | `resume.spec.js` |
-| PDF preview, export, and version generation | `pages/resume-export.html` → `resume-export.js` → `createResumePdf.js` → `createResumePdf`. `editorDocumentChannel.js` connects to the current draft. `DrivePanel.jsx` and `resumeHistory.js` handle saving versions. | `resume.spec.js` covers selectable text, link placement, formatting, and version history |
+| PDF download and version generation | `DownloadResume.jsx` → `createResumePdf.js` → `createResumePdf`. `DrivePanel.jsx` and `resumeHistory.js` handle saving versions. | `resume.spec.js` covers selectable text, link placement, formatting, and version history |
 | PDF import | `ResumeImport.jsx` → `readResumePdf.js` → `readResumePdf`, then `resumeImport.js` → `parseResumeLines`. `resumeImportReview.js` handles review; `App.jsx` → `applyResumeImport` applies accepted data. | `resume-import.spec.js` |
 | Google Drive, sessions, and sync conflicts | `App.jsx` → `signIn`, `resolveDraftChoice`, and `signOut`. `driveStorage.js` → `connectDrive` and `restoreDriveSession`. See `profileDrafts.js` for draft keys and sync anchors, `DraftConflictReview.jsx` and `draftDifferences.js` for conflict review, and `drivePortrait.js` for private photo files. | `workspace.spec.js`; photo and version coverage in `portfolio.spec.js` and `resume.spec.js` |
 | Portfolio editor, linked sources, and template | `DataPortfolioEditor.jsx`; `resumeConnections.js` → `makeResumeConnections`; `templates.js` → `portfolioData`. `PortfolioFrame.jsx`, `portfolio-preview.jsx`, and `portfolioNavigation.js` handle preview and navigation. Start in the relevant section editor before opening the full template in `imported/format2/upstream/App.tsx`. | `portfolio.spec.js` and `tests/unit/resume.test.js` |
@@ -24,7 +24,7 @@ Paths below use `src/` for browser code and `tests/browser/` for browser specs u
 
 ## Local validation
 
-- Run one unit file with `node --test tests/unit/resume.test.js` or `node --test tests/unit/publishing.test.js`. For a focused browser check, run `npm run test:browser:dev -- tests/browser/resume.spec.js --grep "export"`. Substitute the spec and filter for the current change.
+- Run one unit file with `node --test tests/unit/resume.test.js` or `node --test tests/unit/publishing.test.js`. For a focused browser check, run `npm run test:browser:dev -- tests/browser/resume.spec.js --grep "resume downloads|Drive version history"`. Substitute the spec and filter for the current change.
 - For repeated browser checks, keep `npm run dev:browser` running in a separate terminal. The test runner verifies the checkout and fixture configuration on loopback ports 5191–5193 before reusing a server. Otherwise it starts and closes its own Vite instance. Regular editor servers use local provider settings and are ineligible for browser-test reuse.
 - Run `npm run test:browser` for releases and changes to routing, bundling, deployments, publishing, or integrations. It builds and starts the Node server on port 5190 and includes the production routing check. CI continues to run lint, unit tests, and the full production browser suite. Group related checks into one run so they share a build.
 - `npm run studio` starts the local editor and opens the default browser. It reuses compatible instances started by the launcher. Use Ctrl+C in the terminal that started the instance to stop it. The launcher uses a local HTTP `FOLIO_PUBLIC_ORIGIN` when configured, otherwise `http://127.0.0.1:5173`. Restart after changing environment settings. `npm run dev` remains available for manual Vite use.
@@ -32,9 +32,9 @@ Paths below use `src/` for browser code and `tests/browser/` for browser specs u
 ## Technical decisions and open checks
 
 - Preserve stable source references through section renames and reordering. Draft writes use account-specific keys and Drive revision checks. Keep draft sync, explicit resume-version saves, and public site deployment separate.
-- The live resume uses the browser's HTML renderer, while direct PDF export separately converts that HTML to PDF. Precise visual parity remains an open question. Compare real output if changing typography or rendering. PDF import currently uses a text layer, and the image-only regression expects the draft to stay intact.
+- PDF download and Drive version saving use the same client-side jsPDF renderer. It measures the Studio HTML at Letter width and embeds the bundled resume fonts. English-language resumes are supported in v1. Other writing systems and emoji are outside the export scope. Small-cap sizing and list-marker placement are approximated. PDF import uses a text layer, and the image-only regression expects the draft to stay intact.
 - Live OAuth and deployment behavior require a separate provider smoke check when those paths change. The mocked suite verifies app behavior and API contracts.
-- Windows teardown remains open. In the Codex shell, the production route test passed and port 5190 closed, but the command session required an interrupt. If it recurs, compare process exit in a normal Windows terminal and CI before changing the Playwright server lifecycle.
+- PDF export validation covered direct download without a new tab, native text and links, inline formatting, and mock Drive version saving. Both focused development browser tests passed. All six selected production browser tests reported passing assertions, including the retired preview route returning 404. The Windows runner was interrupted during teardown after port 5190 closed, so the production command did not exit successfully.
 
 ## Handoff
 
