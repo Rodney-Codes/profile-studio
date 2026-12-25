@@ -21,3 +21,19 @@ Keep saved drafts and resume-to-portfolio connections compatible. Preserve sign-
 - Search with path-scoped `rg` or `git ls-files` and read relevant line ranges. Skip dependencies, generated output, test artifacts, lockfiles, and large data/assets unless the task needs them. Reuse unchanged findings. Keep logs to the failing assertion, relevant lines, and exit status.
 - Prefer narrow changes and existing patterns. Avoid unsolicited refactoring, web searches, and subagents. Answer conceptual questions without editing unless implementation is requested. Retry a failed command only with a revised hypothesis or changed prerequisite. After three unsuccessful attempts at the same issue, report the blocker, evidence, and next step.
 - Start a fresh thread for unrelated work. Carry only the [handoff fields](docs/development.md#handoff), relevant paths, and last verification result. Update persistent docs when project knowledge changes.
+
+## Codex delegation pilot
+
+The primary agent coordinates and is the sole application-code writer by default. Classify implementation work by risk and combine overlapping requirements.
+
+- **L0 Trivial / L1 Routine** — Handle cosmetic, simple documentation, and small isolated changes directly by default.
+- **L2 Significant** — For features, behavioral changes, or cross-module work, ask `reviewer` to assess the stable diff before completion.
+- **L3 Architectural** — For major refactors, architectural dependencies, or engine changes, ask `architect` before implementation and `reviewer` after.
+- **L4 Sensitive** — For auth, privacy, publishing, sensitive persistence, or external transmission, ask `security_reviewer` and `reviewer` for distinct assessments.
+- **L5 Release** — Run proportionate release checks and use specialists according to risk.
+
+Use `ux_reviewer` for material design, interaction, or accessibility decisions. Discussion, planning, and read-only requests do not trigger implementation or automatic review. Follow explicit limits on delegation and investigation.
+
+Use at most two specialists at once and never delegate recursively. Give each a distinct question, fresh context where supported, relevant paths, acceptance criteria, and a stop condition. Reuse existing findings and re-review only material fixes or unresolved blockers. Consolidate concise findings and report unresolved risks, assumptions, and any required review that could not run.
+
+Get explicit human approval before implementing significant architectural decisions or material changes to authentication, privacy, or publishing behavior, and before destructive operations, commits, pushes, or deployments. See the [pilot guide](docs/development.md#codex-delegation-pilot).

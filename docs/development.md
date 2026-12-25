@@ -36,6 +36,21 @@ Paths below use `src/` for browser code and `tests/browser/` for browser specs u
 - Live OAuth and deployment behavior require a separate provider smoke check when those paths change. The mocked suite verifies app behavior and API contracts.
 - PDF export validation covered direct download without a new tab, native text and links, inline formatting, and mock Drive version saving. Both focused development browser tests passed. All six selected production browser tests reported passing assertions, including the retired preview route returning 404. The Windows runner was interrupted during teardown after port 5190 closed, so the production command did not exit successfully.
 
+## Codex delegation pilot
+
+Folio Studio's [task classifications](../AGENTS.md#codex-delegation-pilot) govern automatic delegation for implementation. The primary agent owns implementation, testing, documentation, and follow-up. The personal definitions in `~/.codex/agents/` are reusable and available by request.
+
+| Specialist | Example manual request |
+| --- | --- |
+| `architect` | Use architect to clarify requirements, acceptance criteria, and design trade-offs for this proposal. |
+| `reviewer` | Use reviewer to assess this stable diff for defects, regressions, and test gaps. |
+| `security_reviewer` | Use security_reviewer to assess the privacy and authorization implications of this change. |
+| `ux_reviewer` | Use ux_reviewer to assess keyboard access, responsive behavior, and workflow states for this interaction. |
+
+In a new local Codex session in this trusted checkout, `.codex/config.toml` sets the concurrency limit. Specialists inherit the session's sandbox. Their non-editing and no-recursion instructions are behavioral. For enforced filesystem read-only review, open a separate CLI session from the checkout with `codex --sandbox read-only --ask-for-approval never`. Provide the stable diff or revision and acceptance criteria, and keep any tools with independent write access out of the review.
+
+For a single task, explicitly request no subagents. To roll back the pilot, remove its section from `AGENTS.md`, the agent limit from `.codex/config.toml`, and this guide section. Start a new session after changing the files. Keep the global definitions for manual use, or remove the four TOML files to remove those roles. To opt in another trusted repository, add its own delegation criteria and concurrency setting, using its existing verification and approval rules.
+
 ## Handoff
 
 Use one short note to start or resume the next thread. Omit fields with nothing material to record. Keep it in the thread or task rather than accumulating transcripts in this repository.
