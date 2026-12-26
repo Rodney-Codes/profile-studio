@@ -19,7 +19,7 @@ Keep saved drafts and resume-to-portfolio connections compatible. Preserve sign-
 - Use `npm run lint` for lint, `npm test` for unit tests, and `npm run test:browser:dev -- tests/browser/resume.spec.js --grep "export"` for routine browser checks. See [local validation](docs/development.md#local-validation) for server reuse and the production workflow.
 - Start with the smallest relevant check. Keep required CI regression checks and verify production when changes affect routing, bundling, deployments, or integrations. For documentation-only edits, check links and the diff. Do not run production builds or browser suites.
 - Search with path-scoped `rg` or `git ls-files` and read relevant line ranges. Skip dependencies, generated output, test artifacts, lockfiles, and large data/assets unless the task needs them. Reuse unchanged findings. Keep logs to the failing assertion, relevant lines, and exit status.
-- Prefer narrow changes and existing patterns. Avoid unsolicited refactoring, web searches, and subagents. Answer conceptual questions without editing unless implementation is requested. Retry a failed command only with a revised hypothesis or changed prerequisite. After three unsuccessful attempts at the same issue, report the blocker, evidence, and next step.
+- Prefer narrow changes and existing patterns. Avoid unsolicited refactoring and web searches. Delegate only when requested or required by applicable instructions. Answer conceptual questions without editing unless implementation is requested. Retry a failed command only with a revised hypothesis or changed prerequisite. After three unsuccessful attempts at the same issue, report the blocker, evidence, and next step.
 - Start a fresh thread for unrelated work. Carry only the [handoff fields](docs/development.md#handoff), relevant paths, and last verification result. Update persistent docs when project knowledge changes.
 
 ## Codex delegation pilot
@@ -32,7 +32,7 @@ The primary agent coordinates and is the sole application-code writer by default
 - **L4 Sensitive** — For auth, privacy, publishing, sensitive persistence, or external transmission, ask `security_reviewer` and `reviewer` for distinct assessments.
 - **L5 Release** — Run proportionate release checks and use specialists according to risk.
 
-Use `ux_reviewer` for material design, interaction, or accessibility decisions. Discussion, planning, and read-only requests do not trigger implementation or automatic review. Follow explicit limits on delegation and investigation.
+Use `ux_reviewer` for material design, interaction, or accessibility decisions. Handle routine discussion, planning, and read-only work directly. Follow the global `architect` and `security_reviewer` requirements for qualifying assessments, including read-only work. Apply the risk tiers above to implementation reviews. Follow explicit limits on delegation and investigation.
 
 Use at most two specialists at once and never delegate recursively. Give each a distinct question, fresh context where supported, relevant paths, acceptance criteria, and a stop condition. Reuse existing findings and re-review only material fixes or unresolved blockers. Consolidate concise findings and report unresolved risks, assumptions, and any required review that could not run.
 
