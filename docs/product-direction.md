@@ -1,0 +1,48 @@
+# Folio Studio product direction
+
+This is the current product specification. The [engineering plan](engineering-plan.md) records the assessed implementation, proposals and approval gates. The [competitive research](research/competitive-analysis/README.md) remains historical evidence.
+
+## Product and document model
+
+Folio Studio is a resume-first builder. Create and format a resume, optionally choose a compatible portfolio design, reuse its information, customize eligible portfolio fields, preview, and explicitly publish. A person should be able to maintain the website without knowing Git, HTML or deployment tooling. Resume creation and PDF download work independently of the portfolio.
+
+Each named resume is an independently editable document with its own content, template, optional active portfolio, portfolio customization and assets, storage identity and relevant publication configuration. Multiple names may describe different roles for the same person. A user can call a document “Master Resume” as an ordinary name. Cross-document inheritance, shared profile propagation, a standalone portfolio workflow and career-management features are outside scope.
+
+| Operation | Confirmed behavior |
+| --- | --- |
+| New Resume | Create an independent document. |
+| Save / Sync | Persist the current working document and clearly distinguish local and cloud state. |
+| Save Copy / Save As / Duplicate | Make a new editable document containing the resume, selected templates, portfolio settings, linked/custom/hidden modes and assets or safely managed references. Resolve links inside the new document. Subsequent edits are independent. Start without a publication destination, status or authority inherited from the source. |
+| Rename | Change display name while retaining document identity and publication destination. |
+| Delete | Confirm document removal. Leave independently hosted sites and repositories intact and explain that consequence. |
+| Save historical version | Preserve useful existing resume recovery separately from named documents. |
+| Publish | Confirm first publication, replacement or republication to the chosen destination. |
+
+## Templates and switching
+
+Every portfolio template has exactly one developer-designated parent resume template. A resume template can have zero, one or many portfolio templates. The developer supplies explicit field mappings and supported modes. Users see compatible portfolios only. Reuse layouts and components where appropriate. Keep paginated PDF and responsive web rendering distinct. Universal compatibility, inferred field mappings and user-managed mapping configuration are outside scope.
+
+On switching, retain supported information, resolve links through the destination mapping, and clear incompatible portfolio selection or unsupported customization after informed consent where information could be lost. A person may continue with a resume alone. Keep the document's destination and live site intact. Present **Cancel**, **Save Copy** and **Continue** when loss is material. Save Copy creates the independent backup and returns to the same editor and template. Continue is a separate explicit action. A narrowly scoped acknowledgement can suppress a warning for the same switch after a confirmed copy of the unchanged work. Subsequent edits invalidate it.
+
+## Portfolio information and visibility
+
+The resume owns linked information. Edits, additions, deletions, renames and reorder propagate where applicable into draft and preview. An expired link stops referencing the deleted entry. Removing a reference is distinct from deleting underlying media. Portfolio actions never write to the resume or the live site.
+
+| Mode or transition | Confirmed behavior |
+| --- | --- |
+| Linked | Read-only in the portfolio. Resolve the template's designated current resume value. |
+| Custom | Edit only the portfolio. Later resume edits leave the value intact. |
+| Linked → Custom | Seed from the displayed linked value without warning. |
+| Custom → Linked | Replace with the current resume value and clear previous custom data. Confirm only when the custom value is meaningful, nonempty and differs from the linked value, including a newly empty linked source. Compare supported formatted and structured values appropriately. |
+| Hidden | Preserve private custom data and prior source state where applicable, and keep supported mode options available. Returning to Custom restores retained custom information. Selecting Linked resolves the current source. The destructive warning applies specifically to Custom → Linked. |
+| Experience | Linked or Hidden at the section level. Reuse existing employment structure and company rendering. Company-level and individual field customization are outside scope. |
+
+Use one mode control where appropriate. Capabilities can differ by field. Exclude hidden information from the public payload, embedded JSON, HTML, metadata and automatically selected assets. Conditional rendering alone offers no payload protection.
+
+## Publishing, recovery and feedback
+
+Publishing is always an explicit action. Review what will become public, the destination, and whether the operation creates, updates or republishes a site. A person may republish unchanged content after destination and authorization checks. Resume or portfolio edits, saves, duplication, template changes and PDF download never trigger publication. Updates should reuse a valid authorized destination with minimal interaction. Show uncertain outcomes and enable recovery without assuming a failed response means no remote changes. Continuous monitoring is outside scope.
+
+Prefer an editor that preserves local work during connectivity or authorization interruptions. Reauthenticate, validate the same account and remote document, then resume revision and conflict handling. Keep edits private if identity changes. Communicate a local or cloud failure accurately, offer retry, and claim recovery only when local persistence succeeded. A failed copy leaves the source and any pending template switch intact. The user may explicitly proceed without a backup after seeing the failure.
+
+Use passive status for normal progress, actionable notifications for recoverable failures, and confirmations for material loss, deletion and publication. Ordinary edits, linked propagation and hiding information should be low-friction. Preserve the existing shared browser-generated PDF, selectable text, links, stable content references, user-owned storage, static export and existing provider integrations.

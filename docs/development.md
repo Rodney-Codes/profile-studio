@@ -2,6 +2,8 @@
 
 Read the row for the task at hand. Use the [README](../README.md) for setup, provider settings, and release validation.
 
+Use the [product direction](product-direction.md) for confirmed behavior and the [engineering plan](engineering-plan.md) for implementation gaps, sequencing, and approval gates.
+
 ## Entry points and data flow
 
 `index.html` → `src/main.jsx` → `src/App.jsx` owns sign-in, draft selection, editor navigation, and the shared profile. `src/studioPaths.js` defines editor and preview URLs. `server/index.js` serves the built editor and publishing APIs. `server/studioPages.js` maps the secondary pages. `vite.config.js` wires their development and build equivalents.
