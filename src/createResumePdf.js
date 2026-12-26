@@ -4,7 +4,8 @@ import { resumeMargins } from './resumeFormatSettings'
 import { resumeFontFaces } from './resumeFonts'
 
 const points = 72 / 96
-const pageHeight = 11 * 96
+const pageWidth = 210 * 96 / 25.4
+const pageHeight = 297 * 96 / 25.4
 function fontKey({ family, weight, style }) {
   const variant = (weight === 700 ? 'Bold' : '') + (style === 'italic' ? 'Italic' : '')
   return family + '-' + (variant || 'Regular')
@@ -67,7 +68,7 @@ function measure(document) {
     for (let ancestor = element; ancestor && ancestor !== block.parentElement; ancestor = ancestor.parentElement) {
       for (const line of view.getComputedStyle(ancestor).textDecorationLine.split(' ')) decorations.add(line)
     }
-    const href = element.closest('a[href]')?.href
+    const link = element.closest('a[href]')
     const lines = []
     for (const { segment, index } of segmenter.segment(node.data)) {
       range.setStart(node, index)
@@ -92,7 +93,7 @@ function measure(document) {
     }
     for (const line of lines) {
       const baseline = (line.top + line.bottom + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
-      const run = { ...line, baseline, block, family, font, size, smallCaps, color: css.color, decorations, href }
+      const run = { ...line, baseline, block, family, font, size, smallCaps, color: css.color, decorations, link }
       const field = element.closest('[data-field]')
       const marker = block.tagName === 'LI' ? block : field
       if (marker && !marked.has(marker)) {
@@ -202,11 +203,16 @@ function drawRule(pdf, rule, shift) {
 }
 
 export async function createResumePdf(profile) {
+  const { pdf } = await createResumePdfArtifact(profile)
+  return pdf
+}
+
+export async function createResumePdfArtifact(profile) {
   const frame = document.createElement('iframe')
   frame.setAttribute('sandbox', 'allow-same-origin')
   frame.setAttribute('aria-hidden', 'true')
   frame.tabIndex = -1
-  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:816px;height:1056px;border:0;pointer-events:none'
+  frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${pageWidth}px;height:${pageHeight}px;border:0;pointer-events:none`
   const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }))
   frame.srcdoc = resumeDocument(profile)
   document.body.append(frame)
@@ -218,9 +224,10 @@ export async function createResumePdf(profile) {
     const [top, , bottom] = resumeMargins(profile.formatting).map(inches => inches * 96)
     const { runs, rules } = measure(resume)
     const pages = paginate(runs, rules, top, bottom)
-    const pdf = new jsPDF({ unit: 'pt', format: 'letter', compress: true, putOnlyUsedFonts: true })
+    const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true, putOnlyUsedFonts: true })
     pdf.setProperties({ title: profile.name.trim() ? profile.name.trim() + ' — Resume' : 'Resume' })
     await registerFonts(pdf, runs)
+    const linkLabels = pages.map(() => [])
     for (const [index, page] of pages.entries()) {
       if (index) pdf.addPage()
       const shift = index ? top - page.start : 0
@@ -228,13 +235,14 @@ export async function createResumePdf(profile) {
       for (const rule of rules) if (rule.y >= (index ? page.start : 0) && rule.y < end) drawRule(pdf, rule, shift)
       for (const run of page.runs) {
         drawRun(pdf, run, shift)
-        if (run.href) {
+        if (run.link) {
           const rect = [run.left, run.top + shift, run.right - run.left, run.bottom - run.top]
-          pdf.link(...rect.map(value => value * points), { url: run.href })
+          pdf.link(...rect.map(value => value * points), { url: run.link.href })
+          linkLabels[index].push(run.link.textContent.trim())
         }
       }
     }
-    return pdf.output('blob')
+    return { pdf: pdf.output('blob'), linkLabels }
   } finally {
     frame.remove()
   }

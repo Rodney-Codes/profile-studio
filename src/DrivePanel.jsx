@@ -280,7 +280,7 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
       disabled={!store || busy || (!baseline && !paused && !conflict)}>
       {conflict ? 'Resolve sync conflict' : 'Sync now'}
     </button>
-    {showVersions && <button className="text-button" type="button" onClick={() => {
+    {showVersions && <button className="editor-action editor-action-secondary" type="button" onClick={() => {
       setShowConflict(false)
       dialog.current.showModal()
     }}>Resume versions</button>}

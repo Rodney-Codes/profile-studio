@@ -26,7 +26,7 @@ npm install
 npm run dev
 ```
 
-**Download PDF** generates a resume PDF in your browser and saves it directly to your device without a print dialog. Folio Studio v1 supports English-language resumes, including accented names and common punctuation. Other writing systems and emoji are outside the v1 export scope. A published portfolio can serve the one PDF included in its site ZIP.
+The live resume preview shows the A4 PDF pages generated in your browser. **Download PDF** saves that same file directly to your device once the current preview is ready. Folio Studio v1 supports English-language resumes, including accented names and common punctuation. Other writing systems and emoji are outside the v1 export scope. A published portfolio can serve the one PDF included in its site ZIP.
 
 ## Repository layout
 

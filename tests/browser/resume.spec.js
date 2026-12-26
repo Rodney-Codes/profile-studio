@@ -20,7 +20,7 @@ async function readPdf(bytes, inspectPage) {
     for (let number = 1; number <= pdf.numPages; number += 1) {
       const page = await pdf.getPage(number)
       const { items } = await page.getTextContent()
-      pages.push({ items, annotations: await page.getAnnotations(), ...await inspectPage?.(page, items) })
+      pages.push({ items, view: page.view, annotations: await page.getAnnotations(), ...await inspectPage?.(page, items) })
     }
     return pages
   } finally {
@@ -30,7 +30,7 @@ async function readPdf(bytes, inspectPage) {
 
 test('resume blocks support formatting, subheadings, order, and live preview', async ({ page }) => {
   await signIn(page)
-  const preview = page.frameLocator('iframe[title="Resume preview"]')
+  const preview = page.getByRole('region', { name: 'Resume preview', exact: true })
   await page.getByRole('textbox', { name: 'Full name' }).fill('Dana Test')
   await page.getByRole('textbox', { name: 'Email', exact: true }).fill(exampleProfile.email)
   await page.getByRole('textbox', { name: /LinkedIn profile/ }).fill(exampleProfile.linkedin)
@@ -66,25 +66,31 @@ test('resume blocks support formatting, subheadings, order, and live preview', a
   await second.getByRole('textbox', { name: 'Heading 1 value' }).fill('Education')
   await second.getByRole('button', { name: 'Move up' }).click()
 
-  await expect(preview.locator('.heading-block > :is(h1, h2)')).toHaveText(['Education', 'Work'])
-  await expect(preview.getByText('2024-2025')).toBeVisible()
-  await expect(preview.locator('li strong')).toHaveText('Designed')
-  await expect(preview.locator('li em')).toHaveText('workflow')
-  await expect(preview.locator('ol li').last()).toHaveText('Used a literal *')
-  await expect(preview.getByRole('link', { name: 'My website' })).toHaveAttribute('href', 'https://example.test/')
-  await expect(preview.getByRole('link', { name: 'LinkedIn' })).toHaveAttribute('href', exampleProfile.linkedin)
+  await expect(preview).toContainText(/Education.*Work.*2024-2025.*Designed.*workflow.*Used a literal \*/is)
+  await expect(preview.getByRole('link', { name: 'My website', exact: true })).toHaveAttribute('href', 'https://example.test/')
+  await expect(preview.getByRole('link', { name: 'LinkedIn', exact: true })).toHaveAttribute('href', exampleProfile.linkedin)
   await page.locator('summary').filter({ hasText: /^Resume templates/ }).click()
   const templates = page.getByRole('group', { name: 'Resume templates' })
   await expect(templates.getByRole('radio', { name: /Template 1/ })).toBeChecked()
   await expect(templates.getByRole('radio', { name: /Template 3/ })).toBeVisible()
   await templates.getByText('Template 2', { exact: true }).click()
-  await expect(preview.locator('header h1')).toHaveCSS('text-align', 'left')
+  await expect(templates.getByRole('radio', { name: /Template 2/ })).toBeChecked()
   await page.getByText('Resume formatting', { exact: true }).click()
   await page.getByText('Name formatting', { exact: true }).click()
   const fontSize = page.getByRole('group', { name: 'Name formatting' }).getByRole('spinbutton', { name: /Font size/ })
   await fontSize.fill('18')
   await page.getByRole('group', { name: 'Name formatting' }).getByLabel('Font color').fill('#005533')
-  await expect(preview.locator('header h1')).toHaveCSS('color', 'rgb(0, 85, 51)')
+  const { bytes } = await downloadPdf(page)
+  const { OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const [firstPage] = await readPdf(bytes, async (pdfPage, items) => {
+    const operators = await pdfPage.getOperatorList()
+    const colors = operators.argsArray.filter((_, index) => operators.fnArray[index] === OPS.setFillRGBColor).flat()
+    const name = items.find(item => item.str.includes('Dana'))
+    return { colors, name }
+  })
+  expect(firstPage.name.transform[4]).toBeLessThan(60)
+  expect(firstPage.name.height).toBeCloseTo(18)
+  expect(firstPage.colors).toContain('#005533')
   await page.getByRole('checkbox', { name: 'Use universal formatting' }).check()
   await expect(fontSize).toBeDisabled()
   await page.getByRole('checkbox', { name: 'Use universal formatting' }).uncheck()
@@ -136,8 +142,8 @@ test('inline emphasis is visible while editing and survives undo, sync and expor
   await expect(body.locator('[data-folio-size]')).toHaveCount(0)
   await body.press('Control+Shift+z')
   await expect(body.locator('[data-folio-size="110"]')).toHaveText('Shared emphasis')
-  const resume = page.frameLocator('iframe[title="Resume preview"]')
-  await expect(resume.locator('[data-folio-size="110"] strong em u s')).toHaveText('Shared emphasis')
+  const resume = page.getByRole('region', { name: 'Resume preview', exact: true })
+  await expect(resume).toContainText('Shared emphasis')
   await page.getByRole('button', { name: 'Sync now' }).click()
   await expect(page.getByText('Synced to Google Drive.', { exact: true })).toBeVisible()
   await page.reload()
@@ -158,7 +164,15 @@ test('inline emphasis is visible while editing and survives undo, sync and expor
   await expect(portfolio.locator('#intro u')).toHaveText('Portfolio emphasis')
 })
 
-test('resume downloads a PDF directly with selectable text and links in the correct positions', async ({ page, drive }) => {
+test('resume downloads the previewed A4 PDF with selectable text and links in the correct positions', async ({ page, drive }) => {
+  await page.addInitScript(() => {
+    const arrayBuffer = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+      const buffer = await arrayBuffer.call(this)
+      if (this.type === 'application/pdf') window.previewPdfBlob = this
+      return buffer
+    }
+  })
   const projectUrl = 'https://example.test/report'
   const profile = {
     ...exampleProfile,
@@ -172,17 +186,32 @@ test('resume downloads a PDF directly with selectable text and links in the corr
   }
   drive.seed('resume-portfolio-blank', { schema: 1, profile })
   await signIn(page)
+  const name = page.getByRole('textbox', { name: 'Full name' })
+  await expect(page.getByRole('button', { name: 'Download PDF' })).toBeEnabled()
+  await name.fill('Temporary name')
+  await expect(page.getByRole('button', { name: 'Download PDF' })).toBeDisabled()
+  await name.fill('Dana Updated')
   const { bytes, filename } = await downloadPdf(page)
-  expect(filename).toMatch(/^DT_.*\.pdf$/)
+  expect(filename).toMatch(/^DU_.*\.pdf$/)
   expect(page.context().pages()).toEqual([page])
-  await expect(page.frameLocator('iframe[title="Resume preview"]').locator('h1').first()).toHaveText(exampleProfile.name)
+  const preview = page.getByRole('region', { name: 'Resume preview', exact: true })
+  await expect(preview).toContainText(/Dana\s*Updated/i)
+  const previewBytes = await page.evaluate(async () => Array.from(new Uint8Array(await window.previewPdfBlob.arrayBuffer())))
+  expect(bytes.equals(Buffer.from(previewBytes))).toBe(true)
+
   const pdf = await readPdf(bytes)
   expect(pdf.length).toBeGreaterThan(1)
+  await expect(preview.getByRole('group', { name: /^Page \d+$/ })).toHaveCount(pdf.length)
+  for (const { view: [left, bottom, right, top] } of pdf) {
+    expect((right - left) * 25.4 / 72).toBeCloseTo(210, 2)
+    expect((top - bottom) * 25.4 / 72).toBeCloseTo(297, 2)
+  }
   const text = pdf.flatMap(page => page.items).map(item => item.str + (item.hasEOL ? '\n' : '')).join('')
-  expect(text.replace(/\s+/g, '')).toContain(exampleProfile.name.replace(/\s+/g, ''))
+  expect(text.replace(/\s+/g, '').toLowerCase()).toContain('danaupdated')
   expect(text.indexOf(exampleProfile.email)).toBeGreaterThanOrEqual(0)
   expect(text.indexOf(exampleProfile.email)).toBeLessThan(text.indexOf(exampleProfile.blocks[0].body))
   expect(text.replace(/\s+/g, '')).toContain('Resumeparagraph89')
+  expect(pdf.slice(1).some(sheet => sheet.items.map(item => item.str).join('').includes('Resume paragraph 89'))).toBe(true)
   expect(pdf[0].items.some(item => item.str === 'Reporting dashboard')).toBe(false)
   expect(text.replace(/\s+/g, '')).toContain(exampleProfile.blocks[0].body.replace(/\s+/g, ''))
 
@@ -214,10 +243,8 @@ test('resume PDF embeds the preview font and paints nested underlines and strike
   }
   drive.seed('resume-portfolio-blank', { schema: 1, profile })
   await signIn(page)
-  const preview = page.frameLocator('iframe[title="Resume preview"]')
-  const decorated = preview.locator('strong em u s')
-  await expect(decorated).toHaveText(phrase)
-  await expect(decorated).toHaveCSS('font-family', 'Gelasio, serif')
+  const preview = page.getByRole('region', { name: 'Resume preview', exact: true })
+  await expect(preview).toContainText(phrase)
   const { bytes } = await downloadPdf(page)
   const pdf = await readPdf(bytes, async (pdfPage, items) => {
     const text = items.find(item => item.str === phrase)
@@ -295,14 +322,14 @@ test('editing a long resume preserves the scroll position in the preview', async
   })
   expect(editorScroll).toBeGreaterThan(0)
   expect((await toolbar.boundingBox()).y).toBe(before.y)
-  const root = page.frameLocator('iframe[title="Resume preview"]').locator('html')
-  await expect(root.getByText('Resume paragraph 89')).toBeAttached()
+  const root = page.getByRole('region', { name: 'Resume preview', exact: true })
+  await expect(root).toContainText('Resume paragraph 89')
   const scrollTop = await root.evaluate(element => {
     element.scrollTop = 300
     return element.scrollTop
   })
   expect(scrollTop).toBeGreaterThan(0)
   await page.getByRole('textbox', { name: 'Full name' }).fill('Updated resume name')
-  await expect(root.getByRole('heading', { name: 'Updated resume name' })).toBeVisible()
+  await expect(root).toContainText(/Updated\s*resume\s*name/i)
   await expect.poll(() => root.evaluate(element => element.scrollTop)).toBe(scrollTop)
 })

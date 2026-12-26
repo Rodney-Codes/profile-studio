@@ -5,3 +5,4 @@ export const editorPaths = {
 
 export const portfolioPreviewPath = '/portfolio/preview'
 export const privacyPolicyPath = '/privacy'
+export const helpPath = '/help'

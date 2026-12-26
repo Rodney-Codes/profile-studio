@@ -1,33 +1,39 @@
-import { useLayoutEffect, useRef } from 'react'
-import { resumeDocument } from './templates'
+import { useEffect, useRef, useState } from 'react'
 
-const frameShell = '<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body></body></html>'
+export default function ResumeFrame({ profile, ready, onPreview }) {
+  const pages = useRef(null)
+  const [failedProfile, setFailedProfile] = useState(null)
+  const [retry, setRetry] = useState(0)
 
-export default function ResumeFrame({ profile }) {
-  const iframe = useRef(null)
-
-  function updatePreview() {
-    const target = iframe.current?.contentDocument
-    const scrollRoot = target?.scrollingElement
-    if (!scrollRoot || !target.body) return
-
-    const next = new DOMParser().parseFromString(resumeDocument(profile), 'text/html')
-    const { scrollTop, scrollLeft } = scrollRoot
-
-    if (target.head.innerHTML !== next.head.innerHTML) {
-      target.head.replaceChildren(...next.head.childNodes)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(async () => {
+      try {
+        const { renderResumePreview } = await import('./renderResumePreview')
+        const { pdf, content } = await renderResumePreview(profile, signal)
+        if (signal.aborted) return
+        pages.current.replaceChildren(content)
+        onPreview({ profile, pdf })
+      } catch {
+        if (!signal.aborted) setFailedProfile(profile)
+      }
+    }, 180)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
     }
-    if (target.body.innerHTML !== next.body.innerHTML) {
-      target.body.replaceChildren(...next.body.childNodes)
-    }
+  }, [profile, onPreview, retry])
 
-    // Update the existing document so editing never navigates the frame.
-    scrollRoot.scrollTo({ top: scrollTop, left: scrollLeft, behavior: 'instant' })
-  }
+  useEffect(() => () => onPreview(null), [onPreview])
 
-  useLayoutEffect(updatePreview, [profile])
-
-  return <iframe ref={iframe} className="template-frame resume-frame" title="Resume preview"
-    sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-    srcDoc={frameShell} onLoad={updatePreview} />
+  return <div className="resume-preview" role="region" aria-label="Resume preview" tabIndex={0}>
+    {!ready && failedProfile !== profile && <div className="resume-preview-status" role="status">
+      <span>Preparing resume preview…</span>
+    </div>}
+    {failedProfile === profile && <p role="alert">Could not render the resume PDF.{' '}
+      <button type="button" onClick={() => { setFailedProfile(null); setRetry(retry + 1) }}>Retry</button>
+    </p>}
+    <div ref={pages} />
+  </div>
 }

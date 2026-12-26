@@ -34,6 +34,47 @@ test('privacy policy is linked from the homepage and opens without signing in', 
   await expect(page.getByRole('heading', { name: 'Sign in to Folio Studio' })).toBeVisible()
 })
 
+test('Help opens a static guide from either editor and leaves the draft tab open', async ({ page }) => {
+  await signIn(page)
+  const help = page.getByRole('link', { name: 'Help (opens in a new tab)' })
+  for (const view of ['Resume', 'Portfolio']) {
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: view }).click()
+    const [guide] = await Promise.all([page.waitForEvent('popup'), help.click()])
+    await expect(guide).toHaveURL(/\/help$/)
+    await expect(guide.getByRole('heading', { name: 'How does Folio Studio work?' })).toBeVisible()
+    await expect(guide.getByRole('heading', { name: 'Resume', exact: true })).toBeVisible()
+    await expect(guide.getByRole('heading', { name: 'Portfolio', exact: true })).toBeVisible()
+    const navigation = guide.getByRole('navigation', { name: 'On this page' })
+    await expect(navigation.getByRole('link', { name: 'Resume' })).toHaveAttribute('aria-current', 'location')
+    const resumePreview = guide.getByRole('figure').filter({ hasText: 'Example resume preview' })
+    await expect(resumePreview).toBeVisible()
+    const job = resumePreview.getByRole('group', { name: 'Job subfields' })
+    const company = await job.getByText('Harbor Labs').boundingBox()
+    const date = await job.getByText('2024–Present').boundingBox()
+    expect(date.x).toBeGreaterThan(company.x)
+    expect(date.y).toBeCloseTo(company.y)
+    await navigation.getByRole('link', { name: 'Portfolio' }).click()
+    await expect(navigation.getByRole('link', { name: 'Portfolio' })).toHaveAttribute('aria-current', 'location')
+    await expect(guide.getByRole('figure').filter({ hasText: 'Example portfolio preview' })).toBeInViewport()
+    await expect(navigation).toBeInViewport()
+    await navigation.getByRole('link', { name: 'FAQs' }).click()
+    await expect(guide).toHaveURL(/\/help#faq$/)
+    await expect(navigation.getByRole('link', { name: 'FAQs' })).toHaveAttribute('aria-current', 'location')
+    await guide.getByText('How do I save my work?', { exact: true }).click()
+    await expect(guide.getByText('saves the current draft', { exact: false })).toBeVisible()
+    await expect(page.getByRole('heading', { name: view + ' editor' })).toBeVisible()
+    if (view === 'Resume') {
+      await guide.setViewportSize({ width: 390, height: 740 })
+      await navigation.getByRole('link', { name: 'Resume' }).click()
+      await guide.getByRole('link', { name: 'See example resume' }).click()
+      await expect(resumePreview).toBeInViewport()
+      await expect(navigation).toBeInViewport()
+      await expect(navigation.getByRole('link', { name: 'Resume' })).toHaveAttribute('aria-current', 'location')
+    }
+    await guide.close()
+  }
+})
+
 test('session expiry relocks the editor', async ({ page }) => {
   await page.clock.install()
   await signIn(page)

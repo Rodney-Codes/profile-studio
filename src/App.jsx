@@ -19,7 +19,7 @@ import { clearDriveSession, connectDrive, googleClientId, hasDriveSession, loadG
 import { useDrivePortrait } from './drivePortrait'
 import DownloadResume from './DownloadResume'
 import { editorDocumentChannel } from './editorDocumentChannel'
-import { editorPaths, portfolioPreviewPath, privacyPolicyPath } from './studioPaths.js'
+import { editorPaths, helpPath, portfolioPreviewPath, privacyPolicyPath } from './studioPaths.js'
 
 const portfolioTemplates = numberTemplates({
   data: { Editor: DataPortfolioEditor, previewUrl: portfolioPreviewPath, getPreviewData: portfolioData },
@@ -42,6 +42,8 @@ function editorView() {
 function App() {
   const [draft, setDraft] = useState('blank')
   const [profile, setProfile] = useState(() => loadDraft('blank'))
+  const [resumePreview, setResumePreview] = useState(null)
+  const currentResumePdf = resumePreview?.profile === profile ? resumePreview.pdf : null
   const [view, setView] = useState(editorView)
   const [saveError, setSaveError] = useState(false)
   const [previewSelection, setPreviewSelection] = useState(null)
@@ -324,12 +326,20 @@ function App() {
   return <div className="studio-shell">
     <header className="studio-ribbon">
       <div className="studio-brand"><span aria-hidden="true">p.</span> Folio Studio</div>
-      {drive && <div className="studio-account">
-        <div className="google-session">
+      {drive && <nav className="view-switch" aria-label="Workspace">
+        <a href={editorPaths.resume} aria-current={view === 'resume' ? 'page' : undefined}
+          onClick={event => switchView(event, 'resume')}>Resume</a>
+        <a href={editorPaths.portfolio} aria-current={view === 'portfolio' ? 'page' : undefined}
+          onClick={event => switchView(event, 'portfolio')}>Portfolio</a>
+      </nav>}
+      <div className="studio-account">
+        <a className="editor-action editor-action-secondary" href={helpPath} target="_blank" rel="noopener"
+          aria-label="Help (opens in a new tab)" title="Learn how the resume and portfolio tools work">Help <span aria-hidden="true">↗</span></a>
+        {drive && <div className="google-session">
           <span>{drive.user.displayName || drive.user.emailAddress || 'Signed in'}</span>
           <button type="button" className="text-button" onClick={signOut}>Sign out</button>
-        </div>
-      </div>}
+        </div>}
+      </div>
     </header>
     <dialog ref={draftChoiceDialog} className="publish-dialog" aria-labelledby="draft-choice-heading"
       aria-describedby="draft-choice-description" onCancel={event => event.preventDefault()}>
@@ -358,14 +368,6 @@ function App() {
     </main>}
     {drive && <>
     <main className="workspace">
-      <div className="workspace-divider">
-        <nav className="view-switch" aria-label="Workspace">
-          <a href={editorPaths.resume} aria-current={view === 'resume' ? 'page' : undefined}
-            onClick={event => switchView(event, 'resume')}>Resume</a>
-          <a href={editorPaths.portfolio} aria-current={view === 'portfolio' ? 'page' : undefined}
-            onClick={event => switchView(event, 'portfolio')}>Portfolio</a>
-        </nav>
-      </div>
       <aside className="editor-panel" id="editor-panel" aria-labelledby="editor-heading">
         <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
 
@@ -379,7 +381,7 @@ function App() {
               return saveProfile(next) && next
             }}
             onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
-          {view === 'resume' && <DownloadResume key={documentId} profile={profile} />}
+          {view === 'resume' && <DownloadResume name={profile.name} pdf={currentResumePdf} />}
         </div>
 
         <div hidden={view !== 'resume'}>
@@ -475,7 +477,7 @@ function App() {
         <div className="preview-toolbar"><span className="live-label"><span className="live-dot" /> LIVE PREVIEW</span></div>
         <div className="preview-canvas">
           {view === 'resume'
-            ? <ResumeFrame key={draft} profile={profile} />
+            ? <ResumeFrame key={documentId} profile={profile} ready={Boolean(currentResumePdf)} onPreview={setResumePreview} />
             : portfolioProfile.resumeCompilation
               ? <PortfolioFrame key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile}
                 previewUrl={previewUrl} getPreviewData={getPreviewData} selection={previewSelection}
