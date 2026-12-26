@@ -30,3 +30,6 @@ dist-ssr
 /test-results/
 /test-results-dev/
 /playwright-report/
+
+# Local experiments and ad hoc tests
+/experiments/

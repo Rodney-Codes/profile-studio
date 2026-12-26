@@ -24,6 +24,7 @@ Paths below use `src/` for browser code and `tests/browser/` for browser specs u
 
 ## Local validation
 
+- Keep local prototypes and ad hoc test scripts in the Git-ignored `experiments/` directory. Keep shared regression tests in `tests/`.
 - Run one unit file with `node --test tests/unit/resume.test.js` or `node --test tests/unit/publishing.test.js`. For a focused browser check, run `npm run test:browser:dev -- tests/browser/resume.spec.js --grep "resume downloads|Drive version history"`. Substitute the spec and filter for the current change.
 - For repeated browser checks, keep `npm run dev:browser` running in a separate terminal. The test runner verifies the checkout and fixture configuration on loopback ports 5191–5193 before reusing a dedicated test server. Otherwise each run starts and closes its own Vite instance on a free candidate port. By default, development test artifacts are written to a separate directory under `test-results-dev/` for each run.
 - Run `npm run test:browser` for releases and changes to routing, bundling, deployments, publishing, or integrations. It builds and starts the Node server on port 5190 and includes the production routing check. CI continues to run lint, unit tests, and the full production browser suite. Group related checks into one run so they share a build.
