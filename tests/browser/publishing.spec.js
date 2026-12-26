@@ -3,9 +3,84 @@ import { strFromU8, unzipSync } from 'fflate'
 import { storeInlineRun } from '../../src/resumeText.js'
 import { test, expect, signIn, exampleProfile } from './workspace.js'
 
+const linkedIntro = 'LINKED_INTRO café'
+const customHeadline = 'CUSTOM_HEADLINE </script><span>literal</span>'
+const selectedImage = 'https://images.example.test/selected-portrait.png'
+const inactiveValues = [
+  'INACTIVE_INTRO_OVERRIDE',
+  'UNSELECTED_HEADLINE_SOURCE',
+  'UNSELECTED_PHOTO_CUTOUT',
+  'PRIVATE_RESUME_DETAIL',
+  'EDITOR_ONLY_VALUE',
+]
+const summary = exampleProfile.blocks[0]
+const publicOutputProfile = {
+  ...exampleProfile,
+  name: 'Fixture <Portfolio> & Co',
+  details: [{ id: 'private-detail', value: 'PRIVATE_RESUME_DETAIL', url: '' }],
+  draftEditorState: 'EDITOR_ONLY_VALUE',
+  blocks: [
+    { ...summary, body: storeInlineRun(linkedIntro, 7) },
+    ...exampleProfile.blocks.slice(1).map(block => block.id === 'role'
+      ? { ...block, fields: [{ id: 'company', value: 'Fixture Works', slot: 0 }] }
+      : block),
+    { id: 'unused', level: 1, heading: 'Private notes', body: 'UNSELECTED_HEADLINE_SOURCE', fields: [], format: 'paragraph' },
+  ],
+  portfolioHero: {
+    introduction: { source: 'resume-summary', text: 'INACTIVE_INTRO_OVERRIDE' },
+    headline: { source: 'manual', text: customHeadline },
+    photo: { source: 'url', url: selectedImage, driveCutout: { id: 'UNSELECTED_PHOTO_CUTOUT', version: '1' } },
+  },
+  portfolioAbout: { subtitle: { source: 'manual', text: 'PORTFOLIO_ONLY_SUBTITLE' } },
+}
+const pdfBytes = Buffer.concat([Buffer.from('%PDF-1.7\n%'), Buffer.from([0x80, 0xff]), Buffer.from('\n%%EOF')])
+
 test.beforeEach(async ({ drive }) => {
-  drive.seed('resume-portfolio-blank', { schema: 1, profile: exampleProfile })
+  drive.seed('resume-portfolio-blank', { schema: 1, profile: publicOutputProfile })
 })
+
+function inspectWebsite(files, { pdf = false } = {}) {
+  expect(Object.keys(files).sort()).toEqual([
+    'index.html', 'portfolio.css', 'portfolio.js', ...(pdf ? ['resume.pdf'] : []),
+  ])
+  const html = strFromU8(files['index.html'])
+  for (const bytes of Object.values(files)) {
+    for (const value of inactiveValues) expect(Buffer.from(bytes).includes(value), value).toBe(false)
+  }
+  expect(html).toContain('<title>Fixture &lt;Portfolio&gt; &amp; Co</title>')
+  expect(html).toContain('href="./portfolio.css"')
+  expect(html).toContain('src="./portfolio.js"')
+  expect(html).not.toContain(customHeadline)
+  expect(html).not.toContain('Preview only')
+  expect(files['portfolio.css'].byteLength).toBeGreaterThan(0)
+  expect(files['portfolio.js'].byteLength).toBeGreaterThan(0)
+
+  const embedded = html.match(/<script id="portfolio-data" type="application\/json">([^<]*)<\/script>/)
+  expect(embedded).not.toBeNull()
+  const payload = JSON.parse(embedded[1])
+  expect(Object.keys(payload).sort()).toEqual(pdf ? ['data', 'resumeLink'] : ['data'])
+  expect(Object.keys(payload.data).sort()).toEqual([
+    'about', 'approach', 'contact', 'experience', 'hero', 'name', 'projectBadgeDefault', 'projectsSection', 'skillsSection',
+  ])
+  expect(payload.data).toMatchObject({
+    name: publicOutputProfile.name,
+    hero: {
+      introduction: storeInlineRun(linkedIntro, 7),
+      headline: customHeadline,
+      photoUrl: selectedImage,
+      availability: '',
+    },
+    about: { subtitle: 'PORTFOLIO_ONLY_SUBTITLE', cards: [] },
+    experience: [{
+      id: 'role', title: 'Product Analyst', company: 'Fixture Works', location: '', dates: '',
+      bullets: ['Improved onboarding.'],
+    }],
+  })
+  if (pdf) {
+    expect(payload.resumeLink).toEqual({ href: './resume.pdf', label: 'Download Resume PDF', download: true })
+    expect(Buffer.from(files['resume.pdf'])).toEqual(pdfBytes)
+  }
+}
 
 async function openPublisher(page) {
   await signIn(page, '/portfolio')
@@ -14,25 +89,19 @@ async function openPublisher(page) {
 }
 
 test('Cloudflare manual publishing exports a static site ZIP with an optional PDF', async ({ page, context, drive }) => {
-  const summary = exampleProfile.blocks[0]
-  const profile = { ...exampleProfile, blocks: [{ ...summary, body: storeInlineRun(summary.body, 7) }, ...exampleProfile.blocks.slice(1)] }
-  drive.seed('resume-portfolio-blank', { schema: 1, profile })
   const dialog = await openPublisher(page)
   await dialog.getByRole('combobox', { name: 'Destination' }).selectOption('cloudflare')
   await expect(dialog.getByRole('combobox', { name: 'Publish method' })).toHaveValue('manual')
   await dialog.getByRole('combobox', { name: 'Resume for visitors' }).selectOption('pdf')
   await dialog.getByLabel('Resume PDF', { exact: true }).setInputFiles({
-    name: 'resume.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF'),
+    name: 'selected-fixture.pdf', mimeType: 'application/pdf', buffer: pdfBytes,
   })
   const download = page.waitForEvent('download')
   await dialog.getByRole('button', { name: /Download .*ZIP/ }).click()
   const file = await download
   const assets = unzipSync(await readFile(await file.path()))
-  expect(Object.keys(assets).sort()).toEqual(['index.html', 'portfolio.css', 'portfolio.js', 'resume.pdf'])
-  expect(strFromU8(assets['index.html'])).toContain(exampleProfile.name)
-  expect(strFromU8(assets['index.html'])).toContain('Download Resume PDF')
-  expect(strFromU8(assets['index.html'])).not.toContain('Preview only')
-  expect(strFromU8(assets['resume.pdf'])).toMatch(/^%PDF-/)
+  inspectWebsite(assets, { pdf: true })
+  expect(drive.data('resume-portfolio-blank').profile.portfolioHero).toEqual(publicOutputProfile.portfolioHero)
 
   const visitor = await context.newPage()
   const types = { 'index.html': 'text/html', 'portfolio.css': 'text/css', 'portfolio.js': 'text/javascript', 'resume.pdf': 'application/pdf' }
@@ -42,7 +111,10 @@ test('Cloudflare manual publishing exports a static site ZIP with an optional PD
   })
   await visitor.goto('/generated/index.html')
   await expect(visitor.getByRole('link', { name: 'Download Resume PDF' })).toHaveAttribute('href', './resume.pdf')
-  await expect(visitor.locator('#intro strong em u')).toHaveText(summary.body)
+  await expect(visitor).toHaveTitle(publicOutputProfile.name)
+  await expect(visitor.locator('#intro strong em u')).toHaveText(linkedIntro)
+  await expect(visitor.locator('#intro').getByText(customHeadline, { exact: true })).toBeVisible()
+  await expect(visitor.getByText('PORTFOLIO_ONLY_SUBTITLE', { exact: true })).toBeVisible()
   await expect(visitor.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0)
 })
 
@@ -65,12 +137,19 @@ for (const provider of ['github', 'cloudflare']) {
     const dialog = await openPublisher(page)
     await dialog.getByRole('combobox', { name: 'Destination' }).selectOption(provider)
     await dialog.getByRole('textbox', { name: isGithub ? /Portfolio repository name/ : /Portfolio project name/ }).fill(siteName)
+    if (isGithub) {
+      await dialog.getByRole('combobox', { name: 'Resume for visitors' }).selectOption('pdf')
+      await dialog.getByLabel('Resume PDF', { exact: true }).setInputFiles({
+        name: 'selected-fixture.pdf', mimeType: 'application/pdf', buffer: pdfBytes,
+      })
+    }
     const publishing = page.waitForRequest(request => request.url().endsWith('/api/' + provider + '/publish'))
     await dialog.getByRole('button', { name: isGithub ? 'Publish to GitHub Pages' : 'Publish to Cloudflare Pages' }).click()
     const { files, ...destination } = (await publishing).postDataJSON()
     expect(destination).toEqual(isGithub ? { repo: siteName } : { account, project: siteName })
-    expect(Object.keys(files).sort()).toEqual(['index.html', 'portfolio.css', 'portfolio.js'])
-    expect(Buffer.from(files['index.html'], 'base64').toString()).toContain(exampleProfile.name)
+    const decoded = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, Buffer.from(data, 'base64')]))
+    for (const [name, bytes] of Object.entries(decoded)) expect(files[name]).toBe(bytes.toString('base64'))
+    inspectWebsite(decoded, { pdf: isGithub })
     await expect(dialog.getByRole('link', { name: /Open website/ })).toHaveAttribute('href', url, { timeout: 10_000 })
     await page.reload()
     await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
