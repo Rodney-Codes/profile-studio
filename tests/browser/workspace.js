@@ -28,6 +28,9 @@ function makeRecord(key, data) {
 export const test = base.extend({
   drive: [async ({ context, baseURL }, use) => {
     const files = new Map()
+    let namedResponses
+    let uploadFailure
+    const uploads = []
     await context.addInitScript(() => {
       window.google = { accounts: { oauth2: {
         hasGrantedAllScopes: () => true,
@@ -67,6 +70,8 @@ export const test = base.extend({
       if (url.pathname === '/drive/v3/about') {
         return json({ user: { permissionId: 'test-account', displayName: 'Test account' } })
       }
+      const named = namedResponses?.(url, method)
+      if (named) return json(named.body, named.status)
       if (url.pathname === '/drive/v3/files' && method === 'GET') {
         const key = /key='folio' and value='([^']+)'/.exec(url.searchParams.get('q') ?? '')?.[1]
         const file = key === 'folder' ? makeRecord(key) : files.get(key)
@@ -90,7 +95,10 @@ export const test = base.extend({
         const key = metadata.appProperties?.folio ?? url.pathname.split('/').at(-1)
         const prior = files.get(key)
         const expected = request.headers()['if-match']
+        uploads.push({ key, expected })
         if (expected && expected !== '"' + prior?.version + '"') return json({}, 412)
+        if (uploadFailure === 'lost') return route.abort()
+        if (uploadFailure) return json({}, uploadFailure)
         const body = content(parts[2])
         const data = parts[2].startsWith('\r\nContent-Type: application/json') ? JSON.parse(body.toString('utf8')) : body
         const file = { ...makeRecord(key, data), version: String(Number(prior?.version ?? 0) + 1), modifiedTime: new Date().toISOString() }
@@ -104,6 +112,9 @@ export const test = base.extend({
         files.set(key, { ...makeRecord(key, data), version: String(Number(files.get(key)?.version ?? 0) + 1) })
       },
       data(key) { return files.get(key)?.data },
+      named(respond) { namedResponses = respond },
+      failUpload(status) { uploadFailure = status },
+      uploads,
     })
   }, { auto: true }],
 })

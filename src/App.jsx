@@ -6,6 +6,7 @@ import { resumeSnapshot } from './resumeHistory'
 import PortfolioFrame from './PortfolioFrame'
 import PublishPortfolio from './PublishPortfolio'
 import DrivePanel from './DrivePanel'
+import NamedDocuments from './NamedDocuments'
 import DataPortfolioEditor from './DataPortfolioEditor'
 import ResumeEditor from './ResumeEditor'
 import ResumeImport from './ResumeImport.jsx'
@@ -372,6 +373,7 @@ function App() {
         <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
 
         <div className="draft-actions">
+          <NamedDocuments key={account} store={drive} onExpired={onDriveExpired} />
           <DrivePanel showVersions={view === 'resume'} key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
             onExpired={onDriveExpired}
             hasSavedDraft={hasLocalDraft(draft, account)}

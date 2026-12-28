@@ -20,6 +20,8 @@ Each named resume is an independently editable document with its own content, te
 | Save historical version | Preserve useful existing resume recovery separately from named documents. |
 | Publish | Confirm first publication, replacement or republication to the chosen destination. |
 
+Named resumes use independent revisioned files in the app-managed Google Drive folder, discovered by pagination under the existing file scope. The Drive display name is editable and can be shared by multiple documents. Stable document identity, template identity, and publication destination are separate. Document changes do not require an account-wide registry.
+
 ## Templates and switching
 
 Every portfolio template has exactly one developer-designated parent resume template. A resume template can have zero, one or many portfolio templates. The developer supplies explicit field mappings and supported modes. Users see compatible portfolios only. Reuse layouts and components where appropriate. Keep paginated PDF and responsive web rendering distinct. Universal compatibility, inferred field mappings and user-managed mapping configuration are outside scope.

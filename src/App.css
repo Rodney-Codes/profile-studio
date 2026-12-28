@@ -11,6 +11,8 @@
 .publish-dialog p { font-size: 12px; line-height: 1.5; }
 .publish-dialog form { display: grid; gap: 12px; }
 .publish-dialog form p { margin: 0; }
+.named-documents { width: min(780px, calc(100vw - 32px)); }
+.named-documents .template-frame { height: min(65vh, 640px); width: 100%; }
 .resume-import-dialog { width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; scroll-padding-top: 118px; }
 .resume-import-toolbar { position: sticky; top: 0; z-index: 1; display: grid; gap: 6px; margin-top: 12px; padding: 10px 0; background: #fff; border-bottom: 1px solid #e2e8e4; }
 .resume-import-toolbar p { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; }

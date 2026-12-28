@@ -2,6 +2,18 @@ const scope = 'https://www.googleapis.com/auth/drive.file'
 const api = 'https://www.googleapis.com/drive/v3'
 const uploadApi = 'https://www.googleapis.com/upload/drive/v3'
 const fields = 'id,version'
+const documentFields = 'id,name,version,mimeType,parents,trashed,ownedByMe,appProperties'
+const documentQuery = "trashed = false and 'me' in owners"
+const jsonMime = 'application/json'
+const driveId = value => typeof value === 'string' && /^[\w-]+$/.test(value)
+
+function isNamedDocument(file, folder) {
+  return driveId(file?.id) && typeof file.name === 'string' && file.name.trim()
+    && typeof file.version === 'string' && /^\d+$/.test(file.version)
+    && file.mimeType === jsonMime && file.ownedByMe === true && file.trashed === false
+    && Array.isArray(file.parents) && file.parents.includes(folder) && file.appProperties?.kind === 'folio-document'
+    && driveId(file.appProperties.documentId)
+}
 export const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
 const driveSessionKey = 'folio-google-session'
 
@@ -87,7 +99,7 @@ async function createDriveStorage({ token, expiresAt }) {
     if (!response.ok) {
       if (response.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
       if (response.status === 412) throw storageConflict()
-      throw new Error(`The storage service could not complete the request (${response.status}).`)
+      throw Object.assign(new Error(`The storage service could not complete the request (${response.status}).`), { status: response.status })
     }
     return response
   }
@@ -97,6 +109,38 @@ async function createDriveStorage({ token, expiresAt }) {
     const { files } = await (await request(`${api}/files?${params}`)).json()
     if (files.length > 1) throw new Error('Storage contains more than one copy of this item. Keep the copy you want before syncing.')
     return files[0]
+  }
+
+  async function listAll(query, fileFields) {
+    const files = new Map()
+    const visited = new Set()
+    let pageToken
+    let restarted = false
+    for (;;) {
+      const params = new URLSearchParams({ q: query, fields: `nextPageToken,incompleteSearch,files(${fileFields})`, pageSize: '100' })
+      if (pageToken) params.set('pageToken', pageToken)
+      let page
+      try {
+        page = await (await request(`${api}/files?${params}`)).json()
+      } catch (error) {
+        if (!pageToken || error.status !== 400 || restarted) throw error
+        restarted = true
+        files.clear()
+        visited.clear()
+        pageToken = undefined
+        continue
+      }
+      if (page.incompleteSearch || !Array.isArray(page.files) || page.files.some(file => !driveId(file?.id))) {
+        throw new Error('Drive returned an incomplete document list. Try again.')
+      }
+      for (const file of page.files) files.set(file.id, file)
+      pageToken = page.nextPageToken
+      if (pageToken === undefined) return [...files.values()]
+      if (typeof pageToken !== 'string' || !pageToken || visited.has(pageToken)) {
+        throw new Error('Drive returned an incomplete document list. Try again.')
+      }
+      visited.add(pageToken)
+    }
   }
 
   function getFolder() {
@@ -149,6 +193,33 @@ async function createDriveStorage({ token, expiresAt }) {
       if (!(expiresAt > Date.now())) return
       try { sessionStorage.setItem(driveSessionKey, JSON.stringify({ token, expiresAt, clientId: googleClientId })) }
       catch { /* Leave this connection in memory if tab storage is unavailable. */ }
+    },
+    async listNamedDocuments() {
+      const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+      if (folders.length > 1 || folders.some(folder => folder.ownedByMe !== true)) {
+        throw new Error('The Folio Studio Drive folder could not be identified safely.')
+      }
+      if (!folders.length) return { documents: [], unavailable: 0 }
+      const folder = folders[0].id
+      const entries = await listAll(`${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and appProperties has { key='kind' and value='folio-document' }`, documentFields)
+      const counts = new Map()
+      for (const file of entries) {
+        const id = file.appProperties?.documentId
+        if (driveId(id)) counts.set(id, (counts.get(id) ?? 0) + 1)
+      }
+      const documents = entries.filter(file => isNamedDocument(file, folder) && counts.get(file.appProperties.documentId) === 1)
+        .map(file => ({ fileId: file.id, documentId: file.appProperties.documentId, name: file.name, folder }))
+      return { documents, unavailable: entries.length - documents.length }
+    },
+    async readNamedDocument(entry) {
+      const { fileId, folder, documentId } = entry
+      if (![fileId, folder, documentId].every(driveId)) throw new Error('This document is unavailable.')
+      const metadata = await (await request(`${api}/files/${fileId}?fields=${documentFields}`)).json()
+      if (!isNamedDocument(metadata, folder) || metadata.id !== fileId || metadata.appProperties.documentId !== documentId) {
+        throw new Error('This document is unavailable. Refresh the list and try again.')
+      }
+      const data = await (await request(`${api}/files/${fileId}?alt=media`)).json()
+      return { name: metadata.name, data }
     },
     async read(key) {
       const { file } = await locate(key)

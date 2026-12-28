@@ -64,6 +64,7 @@ test('current Drive adapter locates exact keys and checks independent revisions 
   await store.write('resume-portfolio-blank', { fixture: 'updated' }, one)
   assert.deepEqual(writes, [{ file: 'file-one', method: 'PATCH', etag: '"fixture-revision"' }])
   assert.deepEqual(await store.read('resume-portfolio-existing'), two)
+  await assert.rejects(store.write('resume-portfolio-existing', {}, { ...two, version: undefined }), { code: 'conflict' })
   records.set('resume-portfolio-blank', { ...one, version: '5' })
   await assert.rejects(store.write('resume-portfolio-blank', {}, one), { code: 'conflict' })
   records.delete('resume-portfolio-blank')
