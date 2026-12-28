@@ -1,3 +1,12 @@
+import {
+  buildRevisionAppProperties,
+  parseAppPropertyParents,
+  revisionKind,
+  validateRevisionEnvelope,
+  verifyRevisionMetadataConsistency,
+} from './revisionGraph.js'
+import { createPendingRevisionStore } from './pendingRevisionStore.js'
+
 const scope = 'https://www.googleapis.com/auth/drive.file'
 const api = 'https://www.googleapis.com/drive/v3'
 const uploadApi = 'https://www.googleapis.com/upload/drive/v3'
@@ -220,6 +229,229 @@ async function createDriveStorage({ token, expiresAt }) {
       }
       const data = await (await request(`${api}/files/${fileId}?alt=media`)).json()
       return { name: metadata.name, data }
+    },
+    async listRevisionDocuments({ documentId } = {}) {
+      if (documentId !== undefined && !driveId(documentId)) {
+        throw new Error('Invalid document identity.')
+      }
+      const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+      if (folders.length > 1 || folders.some(folder => folder.ownedByMe !== true)) {
+        throw new Error('The Folio Studio Drive folder could not be identified safely.')
+      }
+      if (!folders.length) return { folder: null, records: [] }
+      const folder = folders[0].id
+      const docFilter = documentId ? ` and appProperties has { key='documentId' and value='${documentId}' }` : ''
+      const entries = await listAll(
+        `${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and appProperties has { key='kind' and value='${revisionKind}' }${docFilter}`,
+        documentFields,
+      )
+      const records = []
+      for (const file of entries) {
+        const props = file.appProperties
+        const parsedParents = parseAppPropertyParents(props)
+        if (!driveId(file?.id) || file.ownedByMe !== true || file.trashed !== false
+          || file.mimeType !== jsonMime || typeof file.name !== 'string' || !file.name.trim()
+          || !Array.isArray(file.parents) || !file.parents.includes(folder)
+          || props?.kind !== revisionKind || !driveId(props.documentId) || !driveId(props.revisionId)
+          || (!parsedParents.overflow && !Array.isArray(parsedParents.parentRevisionIds))) {
+          records.push({
+            fileId: file?.id ?? null,
+            documentId: props?.documentId ?? null,
+            revisionId: props?.revisionId ?? null,
+            op: props?.op ?? null,
+            parentRevisionIds: null,
+            malformed: true,
+          })
+          continue
+        }
+        let parentRevisionIds = parsedParents.parentRevisionIds
+        if (parsedParents.overflow) {
+          try {
+            const envelope = await (await request(`${api}/files/${encodeURIComponent(file.id)}?alt=media`)).json()
+            const validation = await validateRevisionEnvelope(envelope)
+            const metaError = validation.valid ? verifyRevisionMetadataConsistency(file, envelope) : validation.reason
+            if (metaError) {
+              records.push({
+                fileId: file.id, documentId: props.documentId, revisionId: props.revisionId,
+                op: props.op, parentRevisionIds: null, malformed: true,
+              })
+              continue
+            }
+            parentRevisionIds = envelope.parentRevisionIds
+          } catch (error) {
+            if (error.code === 'expired') throw error
+            records.push({
+              fileId: file.id, documentId: props.documentId, revisionId: props.revisionId,
+              op: props.op, name: file.name, revisionHash: props.revisionHash,
+              parentRevisionIds: null, unavailable: true, file,
+            })
+            continue
+          }
+        }
+        records.push({
+          fileId: file.id,
+          documentId: props.documentId,
+          revisionId: props.revisionId,
+          op: props.op,
+          name: file.name,
+          revisionHash: props.revisionHash,
+          parentRevisionIds,
+          file,
+        })
+      }
+      return { folder, records }
+    },
+    async readRevisionRecord(fileMeta) {
+      if (!driveId(fileMeta?.id) || fileMeta.ownedByMe !== true || fileMeta.trashed !== false || fileMeta.mimeType !== jsonMime) {
+        throw new Error('This revision is unavailable.')
+      }
+      const envelope = await (await request(`${api}/files/${encodeURIComponent(fileMeta.id)}?alt=media`)).json()
+      const validation = await validateRevisionEnvelope(envelope)
+      if (!validation.valid) throw new Error(validation.reason)
+      const metaError = verifyRevisionMetadataConsistency(fileMeta, envelope)
+      if (metaError) throw new Error(metaError)
+      return { file: fileMeta, envelope }
+    },
+    async reconcilePendingRevision(documentId, pendingStore = createPendingRevisionStore(), { retryOn404 = true } = {}) {
+      if (!driveId(documentId)) throw new Error('Invalid document identity.')
+      const pending = pendingStore.read(user.permissionId, documentId)
+      if (!pending) return null
+
+      let expectedEnvelope
+      try { expectedEnvelope = JSON.parse(pending.envelopeJson) }
+      catch { throw Object.assign(new Error('Corrupted pending revision payload.'), { code: 'corrupted-pending' }) }
+      const pendingValidation = await validateRevisionEnvelope(expectedEnvelope)
+      if (!pendingValidation.valid) {
+        throw Object.assign(new Error(pendingValidation.reason), { code: 'corrupted-pending' })
+      }
+      if (pending.documentId !== expectedEnvelope.documentId || pending.revisionId !== expectedEnvelope.revisionId
+        || pending.revisionHash !== expectedEnvelope.revisionHash || pending.contentHash !== expectedEnvelope.contentHash
+        || pending.name !== expectedEnvelope.name
+        || verifyRevisionMetadataConsistency({ name: pending.name, appProperties: pending.appProperties }, expectedEnvelope) !== null) {
+        throw Object.assign(new Error('Pending revision metadata does not match its payload.'), { code: 'corrupted-pending' })
+      }
+
+      const folder = await getFolder()
+      const metaResponse = await fetch(`${api}/files/${encodeURIComponent(pending.fileId)}?fields=${documentFields}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)]),
+      })
+      if (metaResponse.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
+      if (metaResponse.status === 404) {
+        if (!retryOn404) throw new Error('Pending revision was not found on Drive. Retry saving.')
+        const boundary = `folio-${crypto.randomUUID()}`
+        const metadata = {
+          id: pending.fileId,
+          name: pending.name,
+          mimeType: jsonMime,
+          parents: [folder],
+          appProperties: pending.appProperties,
+        }
+        const body = new Blob([
+          `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+          `--${boundary}\r\nContent-Type: ${jsonMime}\r\n\r\n${pending.envelopeJson}\r\n--${boundary}--\r\n`,
+        ])
+        const retryResponse = await fetch(`${uploadApi}/files?uploadType=multipart&fields=${documentFields}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body,
+          signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)]),
+        })
+        if (retryResponse.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
+        if (retryResponse.status === 409) return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false })
+        if (!retryResponse.ok) throw new Error(`The storage service could not complete the request (${retryResponse.status}).`)
+        const retried = await retryResponse.json()
+        if (retried.id !== pending.fileId || retried.ownedByMe !== true || retried.trashed !== false
+          || retried.mimeType !== jsonMime || !Array.isArray(retried.parents) || !retried.parents.includes(folder)
+          || verifyRevisionMetadataConsistency(retried, expectedEnvelope) !== null) {
+          throw Object.assign(new Error('The reserved Drive file contains mismatched content.'), { code: 'revision-mismatch' })
+        }
+        pendingStore.clear(user.permissionId, documentId)
+        return { status: 'retried', file: retried, envelope: expectedEnvelope }
+      }
+      if (!metaResponse.ok) throw new Error(`The storage service could not complete the request (${metaResponse.status}).`)
+      const file = await metaResponse.json()
+      if (file.trashed === true) {
+        throw Object.assign(new Error('The reserved revision file is in Trash and cannot be overwritten.'), { code: 'trashed-revision' })
+      }
+      if (file.id !== pending.fileId || file.ownedByMe !== true || file.mimeType !== jsonMime
+        || !Array.isArray(file.parents) || !file.parents.includes(folder)
+        || verifyRevisionMetadataConsistency(file, expectedEnvelope) !== null) {
+        throw Object.assign(new Error('The reserved Drive file contains mismatched content.'), { code: 'revision-mismatch' })
+      }
+      const envelope = await (await request(`${api}/files/${encodeURIComponent(pending.fileId)}?alt=media`)).json()
+      const validation = await validateRevisionEnvelope(envelope)
+      const metaError = validation.valid ? verifyRevisionMetadataConsistency(file, envelope) : validation.reason
+      if (metaError || envelope.revisionHash !== pending.revisionHash) {
+        throw Object.assign(new Error(metaError || 'The reserved Drive file contains mismatched content.'), { code: 'revision-mismatch' })
+      }
+      pendingStore.clear(user.permissionId, documentId)
+      return { status: 'reconciled', file, envelope }
+    },
+    async writeImmutableRevision({ documentId, envelope, pendingStore = createPendingRevisionStore() }) {
+      if (!driveId(documentId)) throw new Error('Invalid document identity.')
+      pendingStore.assertAvailable()
+      const validation = await validateRevisionEnvelope(envelope)
+      if (!validation.valid) throw new Error(validation.reason)
+      if (envelope.documentId !== documentId) throw new Error('Revision documentId mismatch.')
+      if (pendingStore.read(user.permissionId, documentId)) {
+        throw new Error('A pending revision write must be reconciled before saving a new revision.')
+      }
+      const folder = await getFolder()
+      const generated = await (await request(`${api}/files/generateIds?count=1&space=drive&type=files`)).json()
+      const reservedId = generated.ids?.[0]
+      if (!driveId(reservedId)) throw new Error('Could not reserve a Drive file ID.')
+
+      const appProperties = buildRevisionAppProperties(envelope)
+      const envelopeJson = JSON.stringify(envelope)
+      pendingStore.save({
+        account: user.permissionId,
+        documentId,
+        revisionId: envelope.revisionId,
+        fileId: reservedId,
+        revisionHash: envelope.revisionHash,
+        contentHash: envelope.contentHash,
+        name: envelope.name,
+        appProperties,
+        envelopeJson,
+      })
+
+      const boundary = `folio-${crypto.randomUUID()}`
+      const metadata = {
+        id: reservedId,
+        name: envelope.name,
+        mimeType: jsonMime,
+        parents: [folder],
+        appProperties,
+      }
+      const body = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+        `--${boundary}\r\nContent-Type: ${jsonMime}\r\n\r\n${envelopeJson}\r\n--${boundary}--\r\n`,
+      ])
+      let response
+      try {
+        response = await fetch(`${uploadApi}/files?uploadType=multipart&fields=${documentFields}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body,
+          signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)]),
+        })
+      } catch {
+        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: true })
+      }
+      if (response.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
+      if (response.status === 409 || response.status >= 500) {
+        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: true })
+      }
+      if (!response.ok) throw new Error(`The storage service could not complete the request (${response.status}).`)
+      const created = await response.json()
+      if (created.id !== reservedId || created.ownedByMe !== true || created.trashed !== false
+        || created.mimeType !== jsonMime || !Array.isArray(created.parents) || !created.parents.includes(folder)
+        || verifyRevisionMetadataConsistency(created, envelope) !== null) {
+        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false })
+      }
+      pendingStore.clear(user.permissionId, documentId)
+      return { status: 'created', file: created, envelope }
     },
     async read(key) {
       const { file } = await locate(key)

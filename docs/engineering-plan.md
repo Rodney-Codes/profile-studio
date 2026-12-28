@@ -218,9 +218,32 @@ The independent higher-effort Gemini review is accepted as the required independ
   - *Placement:* **Optional cleanup & hardening** (Cloudflare PKCE is moot if Cloudflare direct OAuth is retired via the separate retirement proposal; GitHub marker hardening and single-instance deployment documentation belong in Stage 5 / hardening).
 
 **Smallest independently testable implementation sequence:**
-1. **Immediate existing security remediation (pre-3C.2):** Clear publishing sessions on Google sign-out/expiry and scope destination preference keys by Google Drive `permissionId`.
-2. **Stage 3C.2 (Immutable storage):** `schema: 2` immutable revisions (`files.generateIds` + `files.create`), manual **Sync now**, `appProperties.parents` DAG discovery, cycle/ancestor validation, and `DraftConflictReview` multi-parent merge.
+1. **Immediate existing security remediation (Complete — commit `65388a6`):** Clear publishing sessions on Google sign-out/expiry and scope destination preference keys by Google Drive `permissionId` (F1).
+2. **Stage 3C.2 (Immutable named-document storage & coordination — subdivided into 4 slices):**
+   - **3C.2A (Foundation — Complete):** `schema: 2` revision envelope, deterministic serialization (`contentHash` vs. `revisionHash`), strict JSON-compatible contract, multi-parent DAG validation, `files.generateIds` + `files.create` immutable writes, fail-closed durable pending-write persistence, uncertain-outcome reconciliation (`404`/`409`/trashed/mismatch/expiry), and resilient complete vs. incomplete discovery.
+     - *Independent review outcome (Security: Approved; Correctness & regression: Approved; S1–S9 verified resolved; Commit readiness: Approved):* Static inspection performed within one separate model session; test execution performed by the development agent (`22/22` unit tests, `3/3` named-document browser tests, `0` lint errors, `2` pre-existing warnings).
+     - *Carried-forward conditions & limitations:* Identifier length tightening and retry-409 test comment correction deferred as optional improvements; managed-folder validation in `readRevisionRecord` is a **mandatory gate before enabling production named-document writes in Stage 3C.2C**; multi-tab pending-store concurrency is addressed in Stage 3C.2B; live Drive concurrent-create and cross-device listing consistency remain unverified.
+   - **3C.2B (Session coordination):** Account-scoped Web Locks + `BroadcastChannel` for same-browser single-active-session enforcement and inactive-session blocking.
+   - **3C.2C (Named-document editing & manual sync):** Enable editing and manual **Sync now** for named documents while preserving continuous local autosave (periodic cloud sync deferred).
+   - **3C.2D (Conflict resolution & recovery):** Multi-parent merge UI in [DraftConflictReview.jsx](../src/DraftConflictReview.jsx), tombstone vs. edit/rename conflict resolution, and missing-ancestor read-only/Save-as-Copy recovery.
 3. **Session coordination:** Account-scoped Web Locks + `BroadcastChannel` for same-browser tab coordination and interrupted-auth recovery.
 4. **Explicit version-history migration:** Migrate named-document `Save Version` from in-place `store.write` in [resumeHistory.js](../src/resumeHistory.js) to immutable per-version Drive files (`kind: 'folio-resume-version'`).
 5. **Stage 3C.3–3C.4 (Lifecycle & legacy import):** Rename, copy (cleared destination), tombstone delete/restore, and fixed-slot import.
 6. **Later publishing integration & optional cleanup:** Named-document publishing integration, `confirmPublication` account/revision checks, `commit.sha` dispatch recovery, and (pending separate approval) Cloudflare Pages retirement while preserving GitHub Pages and general-purpose ZIP export.
+
+### Reconciled independent review findings (F2–F8, F10–F11, F13)
+
+*Note: Design reconciliation below records the approved target behavior; implementation status is tracked per slice above.*
+
+| Finding | Reconciled Design Disposition | Target Slice |
+| --- | --- | --- |
+| **F2 (Revision integrity)** | Separate `contentHash` (canonical `{ name, resume, portfolio }`) from `revisionHash` (complete canonical `schema: 2` envelope including `documentId`, `revisionId`, `parentRevisionIds`, `op`, `name`, `contentHash`, `resume`, `portfolio`). Reject metadata/payload mismatches. | **3C.2A** |
+| **F3 (Tombstone conflicts)** | Treat `op: 'tombstone'` vs. concurrent `save`/`rename` as a conflict (`tombstone-conflict`). Require explicit resolution via a successor revision referencing all resolved heads; never silently resurrect or discard. | **3C.2A** (detection), **3C.2D** (UI) |
+| **F4 (Revision accumulation)** | Preserve continuous local autosave; use manual **Sync now** initially for named documents (periodic cloud sync deferred); support document-scoped discovery; do not automatically prune immutable history. | **3C.2A** (discovery), **3C.2C** (sync) |
+| **F5 (Missing ancestors)** | Incomplete discovery or missing ancestors block unsafe writes/merges while preserving read-only inspection and an independent Save as Copy recovery path. | **3C.2A** (detection), **3C.2D** (UI) |
+| **F6 (Pending-write durability)** | Persist exact pending payload, `fileId`, `revisionId`, and `revisionHash` locally before Drive write; fail safely if local persistence fails; validate account ownership on recovery; retry with the same reserved `fileId` and exact payload; handle uncertain responses, `404`, `409`, trashed files, and mismatched content without silent overwrites or duplicates. | **3C.2A** |
+| **F7 (Metadata/payload consistency)** | Validate `revisionId`, `documentId`, `parentRevisionIds`, and `revisionHash` across metadata and payload; detect duplicate `revisionId`s with inconsistent envelopes; never treat metadata-only discovery as payload validity proof; encode `appProperties.parents` within Drive's 124-byte limit using `'overflow'` marker for 3+ parents so graph data is never truncated. | **3C.2A** |
+| **F8 (Manual version history)** | Preserve explicit `Save Version` and 5-version user-facing history in separate artifacts from cloud sync revisions; never auto-destroy concurrent/uncertain version artifacts. | **Version-history migration** |
+| **F10 (Local privacy)** | Preserve account-scoped local draft persistence; no new retention policies; pending-write records store no OAuth credentials and clear upon confirmation. | **3C.2A** |
+| **F11 (Session coordination)** | Preserve one-active-editing-session requirement via account-scoped Web Locks + `BroadcastChannel` in supported same-browser contexts; prevent inactive sessions from editing/writing; document cross-browser/cross-device advisory limits. | **3C.2B** |
+| **F13 (Compatibility & graph)** | Preserve `schema: 1` fixed-slot workflows until authorized migration; impose no arbitrary 2-parent limit; validate cycles, self-references, and cross-document parent references. | **3C.2A** |
