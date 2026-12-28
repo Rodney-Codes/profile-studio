@@ -4,6 +4,7 @@ Folio Studio is the React/Vite editor in `profile-studio` for creating a resume 
 
 ## Start here
 
+- Consult [Product direction](docs/product-direction.md) as the authoritative Product Single Source of Truth (SSOT) before proposing product behavior changes. Do not reopen previously approved product decisions without a concrete reason. Record newly approved product decisions in `docs/product-direction.md`, keep technical implementation decisions and engineering progress in [Engineering plan](docs/engineering-plan.md), and explicitly identify any conflicts between approved requirements and technical limitations.
 - Read the relevant row in [Development map](docs/development.md) when you need more context. Use [README](README.md) for setup and provider configuration.
 - Editor and navigation: `src/App.jsx`, `src/studioPaths.js`.
 - Resume content and rendering: `src/ResumeEditor.jsx`, `src/templates.js` (`resumeDocument`), `src/ResumeFrame.jsx`. PDF export: `src/resume-export.js`, `src/createResumePdf.js`.

@@ -1,6 +1,6 @@
 # Folio Studio product direction
 
-This is the current product specification. The [engineering plan](engineering-plan.md) records the assessed implementation, proposals and approval gates. The [competitive research](research/competitive-analysis/README.md) remains historical evidence.
+This document is the **authoritative Product Single Source of Truth (SSOT)** for Folio Studio's product scope, user-facing behavior, and approved product decisions. Consult it before proposing behavioral changes or revisiting settled decisions. The [engineering plan](engineering-plan.md) records technical implementation details, engineering milestones, and technical blockers. The [competitive research](research/competitive-analysis/README.md) remains historical evidence.
 
 Folio Studio is pre-release and has no external users. Obsolete portfolio-only Experience entries and overrides are discontinued without a dedicated migration.
 
@@ -13,12 +13,12 @@ Each named resume is an independently editable document with its own content, te
 | Operation | Confirmed behavior |
 | --- | --- |
 | New Resume | Create an independent document. |
-| Save / Sync | Persist the current working document and clearly distinguish local and cloud state. |
+| Save / Sync | Persist edits continuously to local browser storage. For named documents, cloud synchronization is **manual initially** (**Sync now**); periodic automatic cloud synchronization is **deferred** until core functionality is validated. Clearly distinguish local and cloud state. |
 | Save Copy / Save As / Duplicate | Make a new editable document containing the resume, selected templates, portfolio settings, linked/custom/hidden modes and assets or safely managed references. Resolve links inside the new document. Subsequent edits are independent. Start without a publication destination, status or authority inherited from the source. |
 | Rename | Change display name while retaining document identity and publication destination. |
-| Delete | Confirm document removal. Leave independently hosted sites and repositories intact and explain that consequence. |
-| Save historical version | Preserve useful existing resume recovery separately from named documents. |
-| Publish | Confirm first publication, replacement or republication to the chosen destination. |
+| Delete | Recoverable document removal (preserving history without automatic revision pruning in initial implementation). Leave independently hosted sites and repositories intact and explain that consequence. |
+| Save historical version | Preserve explicit manual resume version history (up to five versions with PDF and editable snapshot) separately from working-draft sync and publishing. |
+| Publish | Confirm first publication, replacement or republication to the chosen destination (ZIP export or GitHub Pages; Cloudflare Pages is implemented and available as optional pending long-term confirmation). |
 
 Named resumes use independent revisioned files in the app-managed Google Drive folder, discovered by pagination under the existing file scope. The Drive display name is editable and can be shared by multiple documents. Stable document identity, template identity, and publication destination are separate. Document changes do not require an account-wide registry.
 
@@ -62,3 +62,13 @@ Allow one active editing session per account. In the same browser, coordinate se
 Preserve the editing context when authorization expires. Resume only with the verified same account and document after checking the remote revision and session. Use account, document and editing-session identity, the base revision, confirmed sync evidence and content comparison to establish recovery eligibility. Identical data needs no recovery. Offer verified newer edits based on the current remote revision. Keep independently changed copies for explicit conflict review. Preserve stale, uncertain or mismatched data privately and do not restore it over the current document.
 
 Use passive status for normal progress, actionable notifications for recoverable failures, and confirmations for material loss, deletion and publication. Ordinary edits, linked propagation and hiding information should be low-friction. Preserve the existing shared browser-generated PDF, selectable text, links, stable content references, user-owned storage, static export and existing provider integrations.
+
+## Product status and open reconciliations
+
+| Category | Current status |
+| --- | --- |
+| **Approved & implemented** | Resume-first editor, browser-generated A4 PDF parity, PDF import, Linked/Custom/Hidden portfolio modes, structured Experience, public-allowlist review, ZIP export, GitHub Pages publishing, Cloudflare Pages publishing (optional/candidate for separate retirement), account-scoped local draft retention and recovery, fixed-slot (`existing`/`blank`) Drive sync with 1000 ms autosync, 5-version manual resume history, and `sessionStorage`-backed tab session with workspace lock on sign-out/expiry. |
+| **Approved & partially implemented** | Named documents: Stage 3C.1 read-only discovery and preview are implemented; `existing`/`blank` legacy slots remain active alongside it. |
+| **Approved & planned** | Stage 3C.2+ immutable `schema: 2` named-document writes (manual **Sync now**), conflict-fork resolution, rename/copy/tombstone delete, fixed-slot import, and same-browser Web Locks + `BroadcastChannel` session coordination. |
+| **Explicitly deferred** | Periodic automatic cloud synchronization for named documents; automatic revision pruning/retention compaction; multi-device live locking; cross-document inheritance. |
+| **Unverified / pending separate decision** | Separate Cloudflare Pages retirement proposal (preserving GitHub Pages and general-purpose ZIP export); whether legacy fixed-slot 1000 ms `autoSync` should stay until fixed slots are retired. |

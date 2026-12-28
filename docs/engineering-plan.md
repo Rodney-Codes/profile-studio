@@ -172,12 +172,13 @@ With no strong media ETag and an unstable metadata read, the diagnostic sent nei
 **Approved product & storage decisions.**
 - Retain Google Drive (`drive.file`) as primary cloud storage without an authoritative backend database or Drive lease file.
 - Use immutable, self-contained `schema: 2` revisions with `parentRevisionIds: string[]`, recoverable `op: 'tombstone'` deletion, and no automatic revision pruning in the initial implementation.
-- Keep local autosave (`localStorage`), coalesced cloud synchronization, explicit resume version history, and publishing strictly separated.
+- Keep local autosave (`localStorage`), manual cloud synchronization (initially **Sync now** only for named documents; periodic cloud sync deferred), explicit 5-version resume history, and publishing strictly separated. (Note: existing fixed-slot `schema: 1` drafts in [DrivePanel.jsx](../src/DrivePanel.jsx) currently retain their 1000 ms `autoSync` `PATCH` behavior until fixed slots are retired/migrated.)
 - Use account-scoped Web Locks (`navigator.locks`) and `BroadcastChannel` for same-browser session coordination; cross-device coordination is **advisory only** (stale cross-device saves produce non-destructive forks rather than silent overwrites).
 
 **Verified technical findings vs. pending design elements.**
 - *Verified:* Drive v3 omits `etag` from `files` JSON, returned no `ETag` header in browser or Node diagnostics, and `If-Match` is not a documented atomic CAS primitive on `files.update`. Additionally, [resumeHistory.js](../src/resumeHistory.js) currently uses `store.write` (`files.update` with `If-Match` and `version` preflight), meaning explicit resume version history also relies on unverified in-place updates and must be migrated to immutable per-version Drive files for named documents.
-- *Pending independent review & live verification:* `files.generateIds` + duplicate `files.create` idempotency under `drive.file` (live diagnostic prepared/authorized, blocked on interactive browser OAuth consent).
+- *Verified (pre-generated ID & duplicate create diagnostic):* Under `drive.file` at the configured local origin, `files.generateIds` returned HTTP 200, `files.create` with the reserved ID returned HTTP 200, a duplicate `files.create` with the same reserved ID returned **HTTP 409 (`fileIdInUse`: "A file already exists with the provided ID.")**, original bytes remained intact (`alt=media` HTTP 200), `files.list` returned the single owned fixture (`incompleteSearch: false`), and cleanup moved the verified fixture to Trash (`trashed: true`, HTTP 200).
+- *Pending independent review:* Independent `architect` and `security_reviewer` assessments of this refined `schema: 2` immutable-revision design before Stage 3C.2 production implementation.
 
 **Required design clarifications.**
 1. **No reliance on browser-close events:** Cloud synchronization never depends on `beforeunload`/`pagehide`. Sync runs via explicit **Sync now** or coalesced dirty-checked sync (`contentHash !== lastSyncedHash`) while the tab is active; `localStorage` autosave protects unsynced edits across tab closes.
@@ -189,3 +190,29 @@ With no strong media ETag and an unstable metadata read, the diagnostic sent nei
 7. **Immutable rename & restore:** Renaming creates an `op: 'rename'` successor revision (`parentRevisionIds: [head]`). Restoring a deleted document creates an `op: 'save'` successor revision (`parentRevisionIds: [tombstoneRevisionId]`). Prior revision files are never mutated.
 8. **Graph validation:** Quarantine malformed records (`documentId`/`revisionId`/`op` mismatch), reject self-references (`revisionId ∈ parentRevisionIds`), reject cross-document parent references, treat missing ancestors as degraded read-only state, and run cycle detection (halting writes/publishing if any cycle exists).
 9. **Publishing boundary:** Block publishing if discovery is incomplete, `|Heads| > 1` (unresolved fork), the active head is `tombstone`, or local edits are unsynced relative to the reviewed payload. Immutable Drive revisions do not make GitHub/Cloudflare publishing atomic.
+
+### Independent review reconciliation (verified against source)
+
+The independent higher-effort Gemini review is accepted as the required independent assessment. Verified findings (`F1`, `F9`, `F12`) map to the codebase and roadmap as follows:
+
+- **F1 (Publishing session isolation & destination keying — Confirmed):**
+  - [App.jsx](../src/App.jsx#L70-L85) (`lockWorkspace`, `onDriveExpired`) and `signOut` ([App.jsx](../src/App.jsx#L258-L263)) clear `folio-google-session` without disconnecting `/api/github/disconnect` or `/api/cloudflare/disconnect`, leaving `HttpOnly` publishing cookies active on shared browsers.
+  - [PublishPortfolio.jsx](../src/PublishPortfolio.jsx#L44) (`folio-publish:${session.login}:${draft}`) and [cloudflarePublishing.js](../src/cloudflarePublishing.js#L13) (`folio-cloudflare:${account}:${draft}`) omit the Google Drive owner and named `documentId`.
+  - *Placement:* **Immediate existing security remediation** (disconnect publishing sessions on Google sign-out/expiry and scope destination keys by Drive `permissionId`), plus `documentId` scoping in **Stage 5 / later publishing integration**.
+- **F9 (Publication confirmation & GitHub dispatch error — Confirmed):**
+  - `confirmPublication` ([PublishPortfolio.jsx](../src/PublishPortfolio.jsx#L186-L192)) checks `destinationKey` and connection state rather than re-verifying the active Google account, `documentId`, and revision (though `review.files` is captured at review time).
+  - `publishToGithub` ([githubPublisher.js](../server/publishing/githubPublisher.js#L71-L85)) updates the branch ref to `commit.sha` before calling `workflow/dispatches`; on dispatch failure it throws a `502` without returning `commit.sha`.
+  - *Placement:* **Later publishing integration / Stage 5** (add account/document/revision checks to `confirmPublication` and return `commit.sha` on dispatch failure for status reconciliation).
+- **F12 (Cloudflare PKCE, GitHub management marker, in-memory locks — Confirmed):**
+  - [cloudflareRoutes.js](../server/publishing/cloudflareRoutes.js#L89-L111) omits PKCE (`code_challenge`/`code_verifier`), unlike [githubRoutes.js](../server/publishing/githubRoutes.js#L113).
+  - [githubPublisher.js](../server/publishing/githubPublisher.js#L3,L41,L47) verifies managed repos using mutable `repository.description` alongside `owner.id` and `!repository.private`.
+  - [githubRoutes.js](../server/publishing/githubRoutes.js#L65,L141) and [cloudflareRoutes.js](../server/publishing/cloudflareRoutes.js#L61,L140) hold concurrency locks and OAuth sessions in process memory only.
+  - *Placement:* **Optional cleanup & hardening** (Cloudflare PKCE is moot if Cloudflare direct OAuth is retired via the separate retirement proposal; GitHub marker hardening and single-instance deployment documentation belong in Stage 5 / hardening).
+
+**Smallest independently testable implementation sequence:**
+1. **Immediate existing security remediation (pre-3C.2):** Clear publishing sessions on Google sign-out/expiry and scope destination preference keys by Google Drive `permissionId`.
+2. **Stage 3C.2 (Immutable storage):** `schema: 2` immutable revisions (`files.generateIds` + `files.create`), manual **Sync now**, `appProperties.parents` DAG discovery, cycle/ancestor validation, and `DraftConflictReview` multi-parent merge.
+3. **Session coordination:** Account-scoped Web Locks + `BroadcastChannel` for same-browser tab coordination and interrupted-auth recovery.
+4. **Explicit version-history migration:** Migrate named-document `Save Version` from in-place `store.write` in [resumeHistory.js](../src/resumeHistory.js) to immutable per-version Drive files (`kind: 'folio-resume-version'`).
+5. **Stage 3C.3–3C.4 (Lifecycle & legacy import):** Rename, copy (cleared destination), tombstone delete/restore, and fixed-slot import.
+6. **Later publishing integration & optional cleanup:** Named-document publishing integration, `confirmPublication` account/revision checks, `commit.sha` dispatch recovery, and (pending separate approval) Cloudflare Pages retirement while preserving GitHub Pages and general-purpose ZIP export.
