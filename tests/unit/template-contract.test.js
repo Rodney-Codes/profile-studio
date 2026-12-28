@@ -6,7 +6,7 @@ test('current draft normalization and rendering use a shared resume structure, w
   const server = await createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true, include: [] },
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, ws: false, watch: null },
   })
   try {
     const { loadProfile, portfolioData, resumeDocument } = await server.ssrLoadModule('/src/templates.js')
