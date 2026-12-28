@@ -6,7 +6,7 @@ import { portfolioPublicationReview } from './portfolioPublicationReview'
 
 const resumePrivacyNotice = 'The downloadable resume may contain information that is hidden on your portfolio website.'
 
-export default function PublishPortfolio({ draft, profile, getPreviewData, uploadedPortrait, previewHref }) {
+export default function PublishPortfolio({ account = '', draft, profile, getPreviewData, uploadedPortrait, previewHref }) {
   const dialog = useRef(null)
   const reviewHeading = useRef(null)
   const reviewButton = useRef(null)
@@ -24,7 +24,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
   const [authorizing, setAuthorizing] = useState(false)
   const [repo, setRepo] = useState('folio-portfolio')
   const [deployment, setDeployment] = useState(null)
-  const cloudflare = useCloudflarePublishing({ active: destination === 'cloudflare', connectionId, draft })
+  const cloudflare = useCloudflarePublishing({ active: destination === 'cloudflare', connectionId, draft, owner: account })
   const finishCloudflareConnection = cloudflare.finish
   const isCloudflare = destination === 'cloudflare'
   const cloudflareSetupRequired = cloudflare.session?.enabled === false
@@ -34,21 +34,21 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
   const destinationName = destination === 'github' ? `GitHub Pages · ${github?.login}/${repo.trim()}`
     : directCloudflare ? `Cloudflare Pages · ${cloudflare.session?.accounts.find(({ id }) => id === cloudflare.account)?.name ?? ''} / ${cloudflare.project.trim()}`
       : manualCloudflare ? 'Website ZIP for Cloudflare Pages' : 'Website ZIP'
-  const destinationKey = JSON.stringify([destination, directCloudflare, github?.login, repo.trim(), cloudflare.account, cloudflare.project.trim()])
+  const destinationKey = JSON.stringify([account, draft, destination, directCloudflare, github?.login, repo.trim(), cloudflare.account, cloudflare.project.trim()])
   const photo = profile.portfolioHero.photo
   const needsPhoto = photo.source === 'drive' && !uploadedPortrait
 
   const loadGithubSession = useCallback(session => {
     setGithub(session)
-    if (!session.login) return
+    if (!session.login || !account) return
     try {
-      const saved = JSON.parse(localStorage.getItem(`folio-publish:${session.login}:${draft}`) || 'null')
+      const saved = JSON.parse(localStorage.getItem(`folio-publish:${account}:${session.login}:${draft}`) || 'null')
       if (saved?.repo) setRepo(saved.repo)
       if (saved?.deployment) setDeployment(saved.deployment)
     } catch {
       // Publishing remains available when the browser cannot remember the destination.
     }
-  }, [draft])
+  }, [account, draft])
 
   useEffect(() => {
     const channel = new BroadcastChannel(`folio-github-connection:${connectionId}`)
@@ -59,11 +59,11 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
         setError('GitHub authorization did not complete. Try connecting again.')
         return
       }
-      try { loadGithubSession(await githubRequest('session')) }
+      try { loadGithubSession(await githubRequest('session', {}, account)) }
       catch (cause) { setError(cause.message) }
     }
     return () => channel.close()
-  }, [connectionId, loadGithubSession])
+  }, [account, connectionId, loadGithubSession])
 
   useEffect(() => {
     const url = new URL(location.href)
@@ -72,12 +72,12 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
     url.searchParams.delete('github')
     history.replaceState(null, '', url)
     dialog.current.showModal()
-    githubRequest('session').then(session => {
+    githubRequest('session', {}, account).then(session => {
       loadGithubSession(session)
       setDestination('github')
       if (callback === 'error') setError('GitHub authorization did not complete. Try connecting again.')
     }, cause => setError(cause.message))
-  }, [loadGithubSession])
+  }, [account, loadGithubSession])
 
   useEffect(() => {
     const url = new URL(location.href)
@@ -94,19 +94,19 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
   }, [finishCloudflareConnection])
 
   useEffect(() => {
-    if (!github?.login || !deployment?.repo) return
+    if (!account || !github?.login || !deployment?.repo) return
     try {
-      localStorage.setItem(`folio-publish:${github.login}:${draft}`, JSON.stringify({ repo: deployment.repo, deployment }))
+      localStorage.setItem(`folio-publish:${account}:${github.login}:${draft}`, JSON.stringify({ repo: deployment.repo, deployment }))
     } catch {
       // The deployment continues on GitHub.
     }
-  }, [github?.login, deployment, draft])
+  }, [account, github?.login, deployment, draft])
 
   useEffect(() => {
     if (deployment?.state !== 'publishing') return
     const timer = setTimeout(async () => {
       try {
-        const status = await deploymentStatus(deployment)
+        const status = await deploymentStatus(deployment, account)
         setDeployment({ ...deployment, ...status,
           state: status.state === 'publishing' && Date.now() - deployment.started > 120000 ? 'pending' : status.state,
         })
@@ -116,21 +116,21 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
       }
     }, 4000)
     return () => clearTimeout(timer)
-  }, [deployment])
+  }, [account, deployment])
 
   async function chooseDestination(value) {
     setDestination(value)
     setError('')
     setExported(false)
     if (value === 'github' && !github) {
-      try { loadGithubSession(await githubRequest('session')) }
+      try { loadGithubSession(await githubRequest('session', {}, account)) }
       catch (cause) { setError(cause.message) }
     }
   }
 
   async function checkInstallation() {
     setError('')
-    try { setGithub(await githubRequest('session')) }
+    try { setGithub(await githubRequest('session', {}, account)) }
     catch (cause) { setError(cause.message) }
   }
 
@@ -171,7 +171,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
         : directCloudflare && cloudflare.deployment?.project === cloudflare.project.trim() ? cloudflare.deployment : null
       setReview({
         ...portfolioPublicationReview(profile, data, files, selectedPdf, driveUrl),
-        files, destinationName, destinationKey, publishesDirectly, previous: previous?.state,
+        account, draft, files, destinationName, destinationKey, publishesDirectly, previous: previous?.state,
       })
     } catch (cause) {
       setError(cause.message)
@@ -182,7 +182,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
 
   async function confirmPublication() {
     if (!review || exporting) return
-    if (review.destinationKey !== destinationKey
+    if (review.account !== account || review.draft !== draft || review.destinationKey !== destinationKey
       || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))
       || (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing'))) {
       backFromReview()
@@ -196,7 +196,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
     try {
       if (destination === 'github') {
         setDeployment(null)
-        const result = await submitGithubPublish(repo.trim(), files)
+        const result = await submitGithubPublish(repo.trim(), files, account)
         setDeployment({ ...result, state: 'publishing', started: Date.now() })
       } else if (directCloudflare) {
         await cloudflare.publish(files)
@@ -302,12 +302,12 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
             {github.login ? <button className="text-button" type="button" disabled={exporting}
               onClick={async () => {
                 try {
-                  await githubRequest('disconnect', { method: 'POST' })
+                  await githubRequest('disconnect', { method: 'POST' }, account)
                   setGithub({ ...github, login: '' })
                   setDeployment(null)
                 } catch (cause) { setError(cause.message) }
               }}>Disconnect {github.login}</button>
-              : <a className="editor-action" href={`/api/github/login?connection=${connectionId}`} target="_blank" rel="noopener"
+              : <a className="editor-action" href={`/api/github/login?connection=${connectionId}&owner=${encodeURIComponent(account)}`} target="_blank" rel="noopener"
                 onClick={() => { setAuthorizing(true); setError('') }}>Connect GitHub</a>}
           </div> : <p>{github ? 'Register and configure a GitHub App to enable publishing.' : 'Checking GitHub connection…'}</p>}
           {authorizing && <p role="status">Finish connecting in the GitHub tab. This dialog will stay open.</p>}

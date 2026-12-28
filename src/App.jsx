@@ -66,8 +66,13 @@ function App() {
   const { label: templateLabel, Editor: PortfolioEditor, previewUrl, getPreviewData } = portfolioTemplates[portfolioTemplate]
   const documentHash = `#editor=${documentId}`
   const portfolioProfile = preparePortfolio(profile)
-  const lockWorkspace = useCallback(() => {
+  const lockWorkspace = useCallback((outgoingOwner = '') => {
     clearDriveSession()
+    if (outgoingOwner) {
+      const headers = { 'X-Folio-Owner': outgoingOwner }
+      void fetch('/api/github/disconnect', { method: 'POST', headers, keepalive: true }).catch(() => {})
+      void fetch('/api/cloudflare/disconnect', { method: 'POST', headers, keepalive: true }).catch(() => {})
+    }
     setDrive(null)
     setDraft('blank')
     setProfile(loadDraft('blank'))
@@ -78,9 +83,10 @@ function App() {
   }, [])
   const onDriveExpired = useCallback(store => {
     if (activeDrive.current !== store) return
+    const outgoingOwner = store.user?.permissionId ?? ''
     store.close()
     activeDrive.current = null
-    lockWorkspace()
+    lockWorkspace(outgoingOwner)
     setGoogleError('Your session expired. Sign in again to resume syncing.')
   }, [lockWorkspace])
   const portrait = useDrivePortrait(drive, draft, profile.portfolioHero.photo, onDriveExpired, (store, savedDraft, references) => {
@@ -256,9 +262,10 @@ function App() {
   }
 
   function signOut() {
+    const outgoingOwner = activeDrive.current?.user?.permissionId ?? ''
     activeDrive.current?.close()
     activeDrive.current = null
-    lockWorkspace()
+    lockWorkspace(outgoingOwner)
     setGoogleError('')
   }
 
@@ -455,7 +462,7 @@ function App() {
           <div className="draft-actions">
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
-            <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
+            <PublishPortfolio key={`publish:${account ?? ''}:${draft}`} account={account} draft={draft} profile={portfolioProfile}
               getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
           </div>
           <details className="resume-design-picker">

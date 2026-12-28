@@ -1,20 +1,21 @@
 import { encodeWebsiteFiles } from './publishingFiles'
 
-export async function githubRequest(route, options = {}) {
-  const response = await fetch(`/api/github/${route}`, { ...options, signal: AbortSignal.timeout(120000) })
+export async function githubRequest(route, options = {}, owner = '') {
+  const headers = { ...options.headers, ...(owner ? { 'X-Folio-Owner': owner } : {}) }
+  const response = await fetch(`/api/github/${route}`, { ...options, headers, signal: AbortSignal.timeout(120000) })
   const payload = await response.json()
   if (!response.ok) throw new Error(payload.error || 'GitHub publishing could not be completed.')
   return payload
 }
 
-export function submitGithubPublish(repo, files) {
+export function submitGithubPublish(repo, files, owner = '') {
   return githubRequest('publish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ repo, files: encodeWebsiteFiles(files) }),
-  })
+  }, owner)
 }
 
-export function deploymentStatus(deployment) {
-  return githubRequest(`status?${new URLSearchParams({ repo: deployment.repo, sha: deployment.sha })}`)
+export function deploymentStatus(deployment, owner = '') {
+  return githubRequest(`status?${new URLSearchParams({ repo: deployment.repo, sha: deployment.sha })}`, {}, owner)
 }

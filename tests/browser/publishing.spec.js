@@ -237,3 +237,75 @@ test('production routes serve the editor, portfolio preview and publishing APIs'
     expect(await session.json()).toMatchObject({ enabled: false })
   }
 })
+
+test('publishing destinations and sessions are isolated across Google accounts even when disconnect fails', async ({ page }) => {
+  const cfAccount = 'a'.repeat(32)
+  const ownersSeen = { github: [], cloudflare: [] }
+  await page.route('**/api/github/session', route => {
+    ownersSeen.github.push(route.request().headers()['x-folio-owner'])
+    return route.fulfill({ json: { enabled: true, installed: true, login: 'shared-gh' } })
+  })
+  await page.route('**/api/github/publish', route => route.fulfill({
+    json: { repo: 'account-a-repo', sha: 'd'.repeat(40), repositoryUrl: 'https://github.com/shared-gh/account-a-repo' },
+  }))
+  await page.route('**/api/github/status?*', route => route.fulfill({ json: { state: 'live', url: 'https://shared-gh.github.io/account-a-repo/' } }))
+  await page.route('**/api/cloudflare/session', route => {
+    ownersSeen.cloudflare.push(route.request().headers()['x-folio-owner'])
+    return route.fulfill({ json: { enabled: true, accounts: [{ id: cfAccount, name: 'CF Account' }] } })
+  })
+  await page.route('**/api/cloudflare/publish', route => route.fulfill({
+    json: { account: cfAccount, project: 'account-a-cf', id: '12345678-1234-1234-1234-123456789abc', url: 'https://account-a-cf.pages.dev' },
+  }))
+  await page.route('**/api/cloudflare/status?*', route => route.fulfill({ json: { state: 'live', url: 'https://account-a-cf.pages.dev' } }))
+
+  await signIn(page, '/portfolio')
+  const dialog = page.getByRole('dialog', { name: 'Publish Portfolio Website' })
+  await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+  await dialog.getByRole('combobox', { name: 'Destination' }).selectOption('github')
+  await dialog.getByRole('textbox', { name: /Portfolio repository name/ }).fill('account-a-repo')
+  await dialog.getByRole('button', { name: 'Review website' }).click()
+  await dialog.getByRole('button', { name: 'Confirm publication' }).click()
+  await expect(dialog.getByRole('link', { name: /Open website/ })).toBeVisible()
+
+  await dialog.getByRole('combobox', { name: 'Destination' }).selectOption('cloudflare')
+  await dialog.getByRole('textbox', { name: /Portfolio project name/ }).fill('account-a-cf')
+  await dialog.getByRole('button', { name: 'Review website' }).click()
+  await dialog.getByRole('button', { name: 'Confirm publication' }).click()
+  await expect(dialog.getByRole('link', { name: /Open website/ })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+
+  // Simulate failed/interrupted disconnect requests when Account A signs out.
+  await page.route('**/api/github/disconnect', route => route.abort())
+  await page.route('**/api/cloudflare/disconnect', route => route.abort())
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
+
+  // Switch to Account B.
+  await page.route('https://www.googleapis.com/drive/v3/about*', route => route.fulfill({
+    json: { user: { permissionId: 'account-b', displayName: 'Account B' } },
+  }))
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await expect(page.getByRole('button', { name: 'Publish Portfolio Website' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+  await dialog.getByRole('combobox', { name: 'Destination' }).selectOption('github')
+  await expect(dialog.getByRole('textbox', { name: /Portfolio repository name/ })).toHaveValue('folio-portfolio')
+  await dialog.getByRole('combobox', { name: 'Destination' }).selectOption('cloudflare')
+  await expect(dialog.getByRole('textbox', { name: /Portfolio project name/ })).toHaveValue('folio-portfolio')
+  expect(ownersSeen.github.at(-1)).toBe('account-b')
+  expect(ownersSeen.cloudflare.at(-1)).toBe('account-b')
+})
+
+test('auth expiry while publication review dialog is open unmounts the dialog and clears publishing state', async ({ page }) => {
+  await page.clock.install()
+  await signIn(page, '/portfolio')
+  await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Publish Portfolio Website' })
+  await dialog.getByRole('button', { name: 'Review website' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Review your website' })).toBeVisible({ timeout: 15_000 })
+
+  await page.clock.fastForward(3_600_100)
+  await expect(page.getByRole('alert')).toHaveText(/session expired/i)
+  await expect(page.getByRole('heading', { name: 'Review your website' })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Publish Portfolio Website' })).toHaveCount(0)
+})

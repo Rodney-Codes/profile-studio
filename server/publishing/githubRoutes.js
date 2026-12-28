@@ -10,6 +10,7 @@ const maxPayload = 10 * 1024 * 1024
 const validRepo = /^(?!\.{1,2}$)[a-zA-Z0-9._-]{1,70}$/
 const validSha = /^[a-f0-9]{40}$/
 const validConnection = /^[a-f0-9-]{36}$/
+const validOwner = /^[\w.-]{1,128}$/
 
 function getCookie(request, name) {
   return (request.headers.cookie || '').match(new RegExp(`(?:^|; )${name}=([a-zA-Z0-9_-]+)`))?.[1]
@@ -63,6 +64,7 @@ export function createGithubRoutes(env) {
   const installUrl = enabled ? `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new` : ''
   const states = new Map()
   const sessions = new Map()
+  const ownerEpoch = new Map()
 
   return async function githubRoutes(request, response, next) {
     const url = new URL(request.url, origin)
@@ -71,8 +73,14 @@ export function createGithubRoutes(env) {
     for (const [id, value] of states) if (value.expires < now) states.delete(id)
     for (const [id, value] of sessions) if (value.expires < now) sessions.delete(id)
     const sessionId = getCookie(request, sessionCookie)
-    const session = sessions.get(sessionId)
+    let session = sessions.get(sessionId)
     const route = url.pathname.slice('/api/github/'.length)
+    const requestOwner = typeof request.headers['x-folio-owner'] === 'string' ? request.headers['x-folio-owner'] : ''
+    if (session && route !== 'callback' && route !== 'disconnect' && (!validOwner.test(requestOwner) || session.owner !== requestOwner)) {
+      sessions.delete(sessionId)
+      setCookie(response, sessionCookie, '', 0, secure)
+      session = undefined
+    }
     const returnToStudio = (error, connectionId) => {
       if (connectionId) return finishConnectionWindow(response, connectionId, error)
       response.writeHead(303, { Location: `/portfolio?github=${error ? 'error' : 'connected'}`, 'Cache-Control': 'no-store' })
@@ -101,12 +109,15 @@ export function createGithubRoutes(env) {
       }
       if (request.method === 'GET' && route === 'login') {
         if (!enabled) throw requestError(503, 'GitHub publishing needs a registered GitHub App.')
+        const owner = url.searchParams.get('owner') ?? ''
+        if (!validOwner.test(owner)) throw requestError(400, 'Sign in with Google before connecting GitHub.')
         const state = randomBytes(32).toString('base64url')
         const verifier = randomBytes(32).toString('base64url')
         const challenge = createHash('sha256').update(verifier).digest('base64url')
         const connection = url.searchParams.get('connection') ?? ''
         const connectionId = validConnection.test(connection) ? connection : null
-        states.set(state, { verifier, connectionId, expires: now + oauthDuration })
+        const epoch = ownerEpoch.get(owner) ?? 0
+        states.set(state, { verifier, connectionId, owner, epoch, expires: now + oauthDuration })
         setCookie(response, oauthCookie, state, oauthDuration / 1000, secure)
         const parameters = new URLSearchParams({
           client_id: env.GITHUB_APP_CLIENT_ID, redirect_uri: callback, state,
@@ -136,9 +147,10 @@ export function createGithubRoutes(env) {
           if (!exchange.ok || !token.access_token) return returnToStudio(true, info.connectionId)
           const github = githubClient(token.access_token)
           const { login, id } = await github('/user')
+          if ((ownerEpoch.get(info.owner) ?? 0) !== info.epoch) return returnToStudio(true, info.connectionId)
           sessions.delete(sessionId)
           const idCookie = randomBytes(32).toString('base64url')
-          sessions.set(idCookie, { github, user: { login, id }, expires: now + sessionDuration, publishing: false })
+          sessions.set(idCookie, { github, user: { login, id }, owner: info.owner, expires: now + sessionDuration, publishing: false })
           setCookie(response, sessionCookie, idCookie, sessionDuration / 1000, secure)
           return returnToStudio(false, info.connectionId)
         } catch {
@@ -146,8 +158,13 @@ export function createGithubRoutes(env) {
         }
       }
       if (request.method === 'POST' && route === 'disconnect') {
-        sessions.delete(sessionId)
-        setCookie(response, sessionCookie, '', 0, secure)
+        if (!validOwner.test(requestOwner)) throw requestError(400, 'A valid account identity is required to disconnect.')
+        ownerEpoch.set(requestOwner, (ownerEpoch.get(requestOwner) ?? 0) + 1)
+        for (const [pendingState, pending] of states) if (pending.owner === requestOwner) states.delete(pendingState)
+        if (session && session.owner === requestOwner) {
+          sessions.delete(sessionId)
+          setCookie(response, sessionCookie, '', 0, secure)
+        }
         return json(response, 200, { connected: false })
       }
       if (!session) throw requestError(401, 'Connect GitHub before publishing.')

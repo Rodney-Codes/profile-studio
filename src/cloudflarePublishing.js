@@ -3,32 +3,34 @@ import { encodeWebsiteFiles } from './publishingFiles'
 
 const defaultProject = 'folio-portfolio'
 
-async function cloudflareRequest(route, options) {
-  const response = await fetch('/api/cloudflare/' + route, { ...options, signal: AbortSignal.timeout(180000) })
+async function cloudflareRequest(route, options = {}, owner = '') {
+  const headers = { ...options.headers, ...(owner ? { 'X-Folio-Owner': owner } : {}) }
+  const response = await fetch('/api/cloudflare/' + route, { ...options, headers, signal: AbortSignal.timeout(180000) })
   const payload = await response.json()
   if (!response.ok) throw Object.assign(new Error(payload.error), { status: response.status })
   return payload
 }
 
-function rememberedProject(account, draft) {
-  try { return localStorage.getItem('folio-cloudflare:' + account + ':' + draft) || defaultProject }
+function rememberedProject(owner, account, draft) {
+  if (!owner || !account) return defaultProject
+  try { return localStorage.getItem('folio-cloudflare:' + owner + ':' + account + ':' + draft) || defaultProject }
   catch { return defaultProject }
 }
 
-export function useCloudflarePublishing({ active, connectionId, draft }) {
+export function useCloudflarePublishing({ active, connectionId, draft, owner = '' }) {
   const [session, setSession] = useState(null)
   const [selection, setSelection] = useState(null)
   const [deployment, setDeployment] = useState(null)
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState('')
   const account = session?.accounts.find(item => item.id === selection?.account)?.id ?? session?.accounts[0]?.id ?? ''
-  const project = selection?.account === account ? selection.project : rememberedProject(account, draft)
+  const project = selection?.account === account ? selection.project : rememberedProject(owner, account, draft)
 
   const load = useCallback(async () => {
-    const next = await cloudflareRequest('session')
+    const next = await cloudflareRequest('session', {}, owner)
     setSession(next)
     return next
-  }, [])
+  }, [owner])
 
   const finish = useCallback(async result => {
     setConnecting(false)
@@ -48,13 +50,13 @@ export function useCloudflarePublishing({ active, connectionId, draft }) {
   useEffect(() => {
     if (!active) return
     let current = true
-    cloudflareRequest('session').then(next => {
+    cloudflareRequest('session', {}, owner).then(next => {
       if (current) setSession(next)
     }, cause => {
       if (current) setError(cause.message)
     })
     return () => { current = false }
-  }, [active])
+  }, [active, owner])
 
   useEffect(() => {
     const channel = new BroadcastChannel('folio-cloudflare-connection:' + connectionId)
@@ -70,7 +72,7 @@ export function useCloudflarePublishing({ active, connectionId, draft }) {
       try {
         const { account, project, id } = deployment
         const params = new URLSearchParams({ account, project, id })
-        const { state } = await cloudflareRequest('status?' + params)
+        const { state } = await cloudflareRequest('status?' + params, {}, owner)
         setDeployment(current => current === deployment ? {
           ...deployment,
           state: state === 'publishing' && Date.now() - deployment.started > 120000 ? 'pending' : state,
@@ -82,12 +84,12 @@ export function useCloudflarePublishing({ active, connectionId, draft }) {
       }
     }, 4000)
     return () => clearTimeout(timer)
-  }, [deployment, load])
+  }, [deployment, load, owner])
 
   async function disconnect() {
     setError('')
     try {
-      setSession(await cloudflareRequest('disconnect', { method: 'POST' }))
+      setSession(await cloudflareRequest('disconnect', { method: 'POST' }, owner))
       setSelection(null)
       setDeployment(null)
       setConnecting(false)
@@ -103,21 +105,23 @@ export function useCloudflarePublishing({ active, connectionId, draft }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ account, project: project.trim(), files: encodeWebsiteFiles(files) }),
-      })
+      }, owner)
     } catch (cause) {
       if (cause.status === 401) load().catch(() => {})
       throw cause
     }
-    try { localStorage.setItem('folio-cloudflare:' + result.account + ':' + draft, result.project) }
-    catch { /* The portfolio still deploys on Cloudflare. */ }
+    if (owner && result.account) {
+      try { localStorage.setItem('folio-cloudflare:' + owner + ':' + result.account + ':' + draft, result.project) }
+      catch { /* The portfolio still deploys on Cloudflare. */ }
+    }
     setDeployment({ ...result, state: 'publishing', started: Date.now() })
   }
 
-  const loginUrl = '/api/cloudflare/login?connection=' + connectionId
+  const loginUrl = '/api/cloudflare/login?connection=' + connectionId + (owner ? '&owner=' + encodeURIComponent(owner) : '')
   return {
     session, account, project, deployment, connecting, error, loginUrl, finish, publish, disconnect,
     chooseAccount(value) {
-      setSelection({ account: value, project: rememberedProject(value, draft) })
+      setSelection({ account: value, project: rememberedProject(owner, value, draft) })
       setDeployment(null)
       setError('')
     },
