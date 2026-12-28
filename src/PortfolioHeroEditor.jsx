@@ -17,9 +17,9 @@ const badgeSources = {
   skills: { label: 'skillBadgeTop', detail: 'skillBadgeBottom' },
 }
 
-export default function PortfolioHeroEditor({ profile, onChange, connections, setSource, selection, photoStorage }) {
+export default function PortfolioHeroEditor({ profile, onChange, onContactsChange, connections, setSource, selection, photoStorage }) {
   const hero = profile.portfolioHero
-  const { groups, choices, options, skillSource } = connections
+  const { groups, choices, skillSource } = connections
   const automaticSkills = skillSource || 'No matching skills section yet.'
   const [badgeId, setBadgeId] = useState('experience')
   const [badgeRequest, setBadgeRequest] = useState(null)
@@ -52,10 +52,10 @@ export default function PortfolioHeroEditor({ profile, onChange, connections, se
       <details className="section-order">
         <summary {...portfolioTarget('intro/contact')}>Contact buttons</summary>
         <div className="hero-editor-fields">
-          <PortfolioSourcePicker label="Schedule a Call source" groups={groups} selected={choices.email} target="intro/contact/email"
-            defaultStatus={options.get('resume-email').path} onChange={source => setSource('email', source)} />
-          <PortfolioSourcePicker label="View Profile source" groups={groups} selected={choices.linkedin} target="intro/contact/linkedin"
-            defaultStatus={options.get('resume-linkedin').path} onChange={source => setSource('linkedin', source)} />
+          {Object.entries({ email: 'Email', linkedin: 'LinkedIn', phone: 'Mobile number' }).map(([key, label]) =>
+            <PortfolioTextSource key={key} label={label} groups={groups} field={profile.portfolioContacts[key]}
+              target={`intro/contact/${key}`}
+              onChange={value => onContactsChange({ ...profile.portfolioContacts, [key]: value })} />)}
         </div>
       </details>
       <details className="section-order">

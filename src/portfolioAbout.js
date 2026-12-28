@@ -1,3 +1,4 @@
+import { resolvePortfolioField } from './portfolioFieldMode'
 import { resumeSources } from './resumeSources'
 
 const defaultIconIds = ['chart', 'database', 'server', 'trend', 'code', 'check']
@@ -25,7 +26,7 @@ export function loadPortfolioAbout(saved) {
 export function resolvePortfolioAbout(profile) {
   const { subtitle, cards } = profile.portfolioAbout
   const sources = new Map(resumeSources(profile.blocks).flatMap(group => group.options.map(option => [option.id, option.text])))
-  const text = field => (field.source === 'manual' ? field.text : sources.get(field.source) ?? '').trim()
+  const text = field => resolvePortfolioField(field, source => sources.get(source))
   return {
     subtitle: text(subtitle),
     cards: cards.map(card => ({

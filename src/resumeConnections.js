@@ -21,10 +21,6 @@ export function loadCollectionSettings(saved) {
   }
 }
 
-export function collectionSettings(profile, kind) {
-  return kind === 'experience' ? profile.portfolioExperience : profile.portfolioProjects
-}
-
 function connectionSourceGroups(profile) {
   const summary = resumeSectionBlocks(profile.blocks, 'summary', profile.resumeCompilation?.summary)[0]
   return [
@@ -70,13 +66,11 @@ export function makeResumeConnections(profile) {
   const skillSource = skillBlocks.map(block => `${block.heading || 'Untitled'} → body`).join(' + ')
   const tokens = (value = skills) => [...new Set(plainInlineText(value).split(/[,\r\n]+/).map(item => item.trim()).filter(Boolean))]
 
-  function scalar(key, sourceId) {
-    return text(choices[key] || sourceId)
-  }
-
   function collection(kind) {
+    if (kind === 'experience') return profile.portfolioExperience.hidden ? []
+      : resumeCollection(profile.blocks, kind, '', profile.resumeCompilation?.experience)
     const linked = resumeCollection(profile.blocks, kind, choices[kind], profile.resumeCompilation?.[kind])
-    const settings = collectionSettings(profile, kind)
+    const settings = profile.portfolioProjects
     const records = [...linked, ...settings.addedIds.map(id => ({ id, custom: true }))]
     if (!settings.order.length) return records
 
@@ -101,11 +95,13 @@ export function makeResumeConnections(profile) {
     return collectionFields[kind].map(([key, label, part]) => {
       const id = `${kind}:${block.id}:${key}`
       const automatic = block.custom ? undefined : options.get(fieldSource(block, part))
-      const override = collectionSettings(profile, kind).fields[block.id]?.[key]
+      if (kind === 'experience') return { id, key, label, current: automatic }
+      const override = profile.portfolioProjects.fields[block.id]?.[key]
       const selected = override?.source ?? choices[id] ?? (block.custom ? 'manual' : '')
       const customText = override?.text ?? ''
-      const current = selected === 'manual' ? { text: customText } : selected ? options.get(selected) : automatic
-      return { id, key, label, selected, current, automatic, customText }
+      const hidden = override?.hidden === true
+      const current = hidden ? undefined : selected === 'manual' ? { text: customText } : selected ? options.get(selected) : automatic
+      return { id, key, label, selected, current, automatic, customText, hidden }
     })
   }
 
@@ -130,6 +126,6 @@ export function makeResumeConnections(profile) {
   }
 
   return {
-    choices, groups, options, text, scalar, collection, entries, entryFields, skillSource, skillValues,
+    choices, groups, options, text, collection, entries, entryFields, skillSource, skillValues,
   }
 }

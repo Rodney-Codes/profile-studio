@@ -13,6 +13,10 @@ const inactiveValues = [
   'PRIVATE_RESUME_DETAIL',
   'EDITOR_ONLY_VALUE',
   'REJECTED_PROJECT_LINK',
+  'HIDDEN_CONTACT_VALUE',
+  'HIDDEN_ABOUT_VALUE',
+  'LEGACY_EXPERIENCE_OVERRIDE',
+  'UNDECLARED_BADGE_VALUE',
 ]
 const summary = exampleProfile.blocks[0]
 const publicOutputProfile = {
@@ -30,11 +34,18 @@ const publicOutputProfile = {
     { id: 'unused', level: 1, heading: 'Private notes', body: 'UNSELECTED_HEADLINE_SOURCE', fields: [], format: 'paragraph' },
   ],
   portfolioHero: {
+    displayName: { source: 'resume-name', text: '' },
     introduction: { source: 'resume-summary', text: 'INACTIVE_INTRO_OVERRIDE' },
     headline: { source: 'manual', text: customHeadline },
     photo: { source: 'url', url: selectedImage, driveCutout: { id: 'UNSELECTED_PHOTO_CUTOUT', version: '1' } },
+    badges: { experience: { detail: 'EXPERIENCE_BADGE_DETAIL', privateValue: 'UNDECLARED_BADGE_VALUE' } },
   },
-  portfolioAbout: { subtitle: { source: 'manual', text: 'PORTFOLIO_ONLY_SUBTITLE' } },
+  portfolioContacts: { linkedin: { source: 'manual', text: 'https://www.linkedin.com/in/HIDDEN_CONTACT_VALUE/', hidden: true } },
+  portfolioAbout: {
+    subtitle: { source: 'manual', text: 'PORTFOLIO_ONLY_SUBTITLE' },
+    cards: [{ title: { source: 'manual', text: 'HIDDEN_ABOUT_VALUE', hidden: true } }],
+  },
+  portfolioExperience: { fields: { role: { title: { source: 'manual', text: 'LEGACY_EXPERIENCE_OVERRIDE' } } } },
 }
 const pdfBytes = Buffer.concat([Buffer.from('%PDF-1.7\n%'), Buffer.from([0x80, 0xff]), Buffer.from('\n%%EOF')])
 
@@ -42,7 +53,7 @@ test.beforeEach(async ({ drive }) => {
   drive.seed('resume-portfolio-blank', { schema: 1, profile: publicOutputProfile })
 })
 
-function inspectWebsite(files, { pdf = false } = {}) {
+function inspectWebsite(files, { pdf = false, hideExperience = false, hideName = false } = {}) {
   expect(Object.keys(files).sort()).toEqual([
     'index.html', 'portfolio.css', 'portfolio.js', ...(pdf ? ['resume.pdf'] : []),
   ])
@@ -50,7 +61,8 @@ function inspectWebsite(files, { pdf = false } = {}) {
   for (const bytes of Object.values(files)) {
     for (const value of inactiveValues) expect(Buffer.from(bytes).includes(value), value).toBe(false)
   }
-  expect(html).toContain('<title>Fixture &lt;Portfolio&gt; &amp; Co</title>')
+  expect(html).toContain(hideName ? '<title>Portfolio</title>' : '<title>Fixture &lt;Portfolio&gt; &amp; Co</title>')
+  if (hideName) expect(html).not.toContain('Portfolio&gt; &amp; Co')
   expect(html).toContain('href="./portfolio.css"')
   expect(html).toContain('src="./portfolio.js"')
   expect(html).not.toContain(customHeadline)
@@ -66,7 +78,7 @@ function inspectWebsite(files, { pdf = false } = {}) {
     'about', 'approach', 'contact', 'experience', 'hero', 'name', 'projectBadgeDefault', 'projectsSection', 'skillsSection',
   ])
   expect(payload.data).toMatchObject({
-    name: publicOutputProfile.name,
+    name: hideName ? '' : publicOutputProfile.name,
     hero: {
       introduction: storeInlineRun(linkedIntro, 7),
       headline: customHeadline,
@@ -74,11 +86,18 @@ function inspectWebsite(files, { pdf = false } = {}) {
       availability: '',
     },
     about: { subtitle: 'PORTFOLIO_ONLY_SUBTITLE', cards: [] },
-    experience: [{
+    experience: hideExperience ? [] : [{
       id: 'role', title: 'Product Analyst', company: 'Fixture Works', location: '', dates: '',
       bullets: ['Improved onboarding.'],
     }],
   })
+  expect(payload.data.contact).toEqual({ email: 'mailto:dana@example.test', linkedin: '' })
+  if (hideExperience) {
+    expect(html).not.toContain('Fixture Works')
+    expect(html).not.toContain('Improved onboarding.')
+    expect(payload.data.hero.badges).not.toHaveProperty('experience')
+    expect(html).not.toContain('EXPERIENCE_BADGE_DETAIL')
+  }
   expect(payload.data.projectsSection.projects.map(project => project.repoUrl)).toEqual([
     '', 'https://projects.example.test/accepted',
   ])
@@ -102,6 +121,13 @@ test('Cloudflare manual publishing exports a static site ZIP with an optional PD
   await dialog.getByLabel('Resume PDF', { exact: true }).setInputFiles({
     name: 'selected-fixture.pdf', mimeType: 'application/pdf', buffer: pdfBytes,
   })
+  await dialog.getByRole('button', { name: 'Review website' }).click()
+  await expect(dialog.getByRole('heading', { name: 'Review your website' })).toBeFocused({ timeout: 15_000 })
+  await expect(dialog.getByRole('region', { name: 'Review your website' })
+    .getByText('The downloadable resume may contain information that is hidden on your portfolio website.')).toBeVisible()
+  await expect(dialog.getByText(/Resume download selected-fixture.pdf/)).toBeVisible()
+  await expect(dialog.getByText(/Hidden on the website LinkedIn/)).toBeVisible()
+  await expect(dialog.getByText('HIDDEN_CONTACT_VALUE', { exact: false })).toHaveCount(0)
   const download = page.waitForEvent('download')
   await dialog.getByRole('button', { name: /Download .*ZIP/ }).click()
   const file = await download
@@ -139,8 +165,20 @@ for (const provider of ['github', 'cloudflare']) {
         : { enabled: true, accounts: [{ id: account, name: 'Test account' }] },
     }))
     await page.route('**/api/' + provider + '/status?*', route => route.fulfill({ json: { state: 'live', url } }))
-    await page.route('**/api/' + provider + '/publish', route => route.fulfill({ json: deployment }))
-    const dialog = await openPublisher(page)
+    let publications = 0
+    await page.route('**/api/' + provider + '/publish', route => {
+      publications += 1
+      return route.fulfill({ json: deployment })
+    })
+    if (!isGithub) {
+      await signIn(page, '/portfolio')
+      await page.locator('summary[data-portfolio-target="experience"]').click()
+      await page.getByRole('combobox', { name: 'Experience visibility' }).selectOption('hidden')
+      await page.getByRole('combobox', { name: 'Display name source' }).selectOption('hidden')
+    }
+    if (isGithub) await signIn(page, '/portfolio')
+    await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Publish Portfolio Website' })
     await dialog.getByRole('combobox', { name: 'Destination' }).selectOption(provider)
     await dialog.getByRole('textbox', { name: isGithub ? /Portfolio repository name/ : /Portfolio project name/ }).fill(siteName)
     if (isGithub) {
@@ -149,14 +187,29 @@ for (const provider of ['github', 'cloudflare']) {
         name: 'selected-fixture.pdf', mimeType: 'application/pdf', buffer: pdfBytes,
       })
     }
+    await dialog.getByRole('button', { name: 'Review website' }).click()
+    await expect(dialog.getByRole('heading', { name: 'Review your website' })).toBeFocused({ timeout: 15_000 })
+    if (!isGithub) {
+      await expect(dialog.getByText(/Hidden on the website.*Experience/)).toBeVisible()
+      await expect(dialog.getByText(/Resume download Not included/)).toBeVisible()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      expect(publications).toBe(0)
+      await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+      await dialog.getByRole('button', { name: 'Review website' }).click()
+    }
     const publishing = page.waitForRequest(request => request.url().endsWith('/api/' + provider + '/publish'))
-    await dialog.getByRole('button', { name: isGithub ? 'Publish to GitHub Pages' : 'Publish to Cloudflare Pages' }).click()
+    await dialog.getByRole('button', { name: 'Confirm publication' }).click()
     const { files, ...destination } = (await publishing).postDataJSON()
     expect(destination).toEqual(isGithub ? { repo: siteName } : { account, project: siteName })
     const decoded = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, Buffer.from(data, 'base64')]))
     for (const [name, bytes] of Object.entries(decoded)) expect(files[name]).toBe(bytes.toString('base64'))
-    inspectWebsite(decoded, { pdf: isGithub })
+    inspectWebsite(decoded, { pdf: isGithub, hideExperience: !isGithub, hideName: !isGithub })
     await expect(dialog.getByRole('link', { name: /Open website/ })).toHaveAttribute('href', url, { timeout: 10_000 })
+    if (!isGithub) {
+      await dialog.getByRole('button', { name: 'Review website' }).click()
+      await dialog.getByRole('button', { name: 'Confirm publication' }).click()
+      await expect.poll(() => publications).toBe(2)
+    }
     await page.reload()
     await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
     await dialog.getByRole('combobox', { name: 'Destination' }).selectOption(provider)

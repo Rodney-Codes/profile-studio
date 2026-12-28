@@ -4,7 +4,6 @@ import PortfolioAboutEditor from './PortfolioAboutEditor'
 import PortfolioSkillsEditor from './PortfolioSkillsEditor'
 import PortfolioApproachEditor from './PortfolioApproachEditor'
 import PortfolioProjectsEditor from './PortfolioProjectsEditor'
-import PortfolioCollectionConnections from './PortfolioCollectionConnections'
 import { makeResumeConnections } from './resumeConnections'
 import { findPortfolioTarget, highlightPortfolioTarget, portfolioTarget, portfolioTargetSelector } from './portfolioNavigation'
 
@@ -37,15 +36,21 @@ export default function DataPortfolioEditor({ profile, update, selection, onSele
     onSelect(target.dataset.portfolioTarget)
   }}>
     <PortfolioHeroEditor profile={profile} connections={connections} setSource={setSource}
-      onChange={value => update('portfolioHero', value)} selection={selection} photoStorage={photoStorage} />
+      onChange={value => update('portfolioHero', value)} onContactsChange={value => update('portfolioContacts', value)}
+      selection={selection} photoStorage={photoStorage} />
     <PortfolioAboutEditor profile={profile} onChange={value => update('portfolioAbout', value)} />
     <PortfolioSkillsEditor profile={profile} connections={connections} setSource={setSource}
       onChange={value => update('portfolioSkills', value)} />
     <PortfolioApproachEditor profile={profile} onChange={value => update('portfolioApproach', value)} />
     <details className="section-order portfolio-about-editor">
       <summary {...portfolioTarget('experience')}>Experience</summary>
-      <PortfolioCollectionConnections kind="experience" profile={profile} connections={connections} setSource={setSource}
-        selection={selection} onChange={value => update('portfolioExperience', value)} />
+      <label className="field"><span>Experience visibility</span>
+        <select value={profile.portfolioExperience.hidden ? 'hidden' : 'linked'}
+          onChange={event => update('portfolioExperience', { hidden: event.target.value === 'hidden' })}>
+          <option value="linked">Linked</option>
+          <option value="hidden">Hidden</option>
+        </select>
+      </label>
     </details>
     <PortfolioProjectsEditor profile={profile} connections={connections} setSource={setSource} selection={selection}
       onChange={value => update('portfolioProjects', value)} />

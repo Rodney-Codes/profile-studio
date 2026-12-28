@@ -3,7 +3,7 @@ const labels = {
   fields: 'Subheadings', details: 'Contact details', formatting: 'Resume formatting',
   resumeDesign: 'Resume template', portfolioTemplate: 'Portfolio template',
   resumeCompilation: 'Automatic section links', resumeConnections: 'Resume sources',
-  portfolioHero: 'Intro', portfolioAbout: 'About', portfolioSkills: 'Skills',
+  portfolioHero: 'Intro', portfolioContacts: 'Portfolio contact buttons', portfolioAbout: 'About', portfolioSkills: 'Skills',
   portfolioApproach: 'Approach', portfolioExperience: 'Experience', portfolioProjects: 'Projects',
 }
 

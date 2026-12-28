@@ -1,3 +1,4 @@
+import { resolvePortfolioField } from './portfolioFieldMode'
 import { resumeSources } from './resumeSources'
 import { publicHttpUrl } from './publicHttpUrl'
 import { loadCollectionSettings } from './resumeConnections'
@@ -27,7 +28,7 @@ export function resolvePortfolioProjects(profile, connections) {
   const source = resumeSources(profile.blocks).flatMap(group => group.options).find(option => option.id === subtitle.source)
   const images = projectImages(imageLinks)
   return {
-    subtitle: (subtitle.source === 'manual' ? subtitle.text : source?.text ?? '').trim(),
+    subtitle: resolvePortfolioField(subtitle, () => source?.text),
     projects: connections.entries('projects').map(({ url, ...entry }, index) => {
       const image = projectImageAt(images, index)
       return {

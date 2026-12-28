@@ -11,7 +11,8 @@ import { loadPortfolioAbout, resolvePortfolioAbout } from './portfolioAbout'
 import { loadPortfolioSkills, resolvePortfolioSkills } from './portfolioSkills'
 import { loadPortfolioApproach, resolvePortfolioApproach } from './portfolioApproach'
 import { loadPortfolioProjects, resolvePortfolioProjects } from './portfolioProjectData'
-import { loadCollectionSettings, makeResumeConnections } from './resumeConnections'
+import { makeResumeConnections } from './resumeConnections'
+import { resolvePortfolioField } from './portfolioFieldMode'
 
 export function loadProfile(saved) {
   const legacyLinkedIn = saved?.details?.find(isLinkedInDetail)
@@ -42,8 +43,14 @@ export function loadProfile(saved) {
     portfolioSkills: loadPortfolioSkills(saved),
     portfolioApproach: loadPortfolioApproach(saved),
     portfolioProjects: loadPortfolioProjects(saved),
-    resumeConnections: saved?.resumeConnections ?? {},
-    portfolioExperience: loadCollectionSettings(saved?.portfolioExperience),
+    resumeConnections: Object.fromEntries(Object.entries(saved?.resumeConnections ?? {}).filter(([key]) =>
+      key !== 'experience' && !key.startsWith('experience:'))),
+    portfolioExperience: { hidden: saved?.portfolioExperience?.hidden === true },
+    portfolioContacts: {
+      email: saved?.portfolioContacts?.email ?? { source: saved?.resumeConnections?.email || 'resume-email', text: '' },
+      linkedin: saved?.portfolioContacts?.linkedin ?? { source: saved?.resumeConnections?.linkedin || 'resume-linkedin', text: '' },
+      phone: saved?.portfolioContacts?.phone ?? { source: 'resume-phone', text: '', hidden: true },
+    },
   }
   return { ...profile, portfolioHero: loadPortfolioHero(saved, profile) }
 }
@@ -60,12 +67,15 @@ function webUrl(value) {
 export function portfolioData(profile, uploadedPortrait) {
   const connections = makeResumeConnections(profile)
   const lines = block => block.body.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  const linkedin = linkedinProfileUrl(connections.scalar('linkedin', 'resume-linkedin'))
-  const email = connections.scalar('email', 'resume-email')
+  const contact = key => resolvePortfolioField(profile.portfolioContacts[key], connections.text)
+  const linkedin = linkedinProfileUrl(contact('linkedin'))
+  const email = contact('email')
+  const phone = contact('phone')
+  const hero = resolvePortfolioHero(profile, connections, uploadedPortrait)
   const projectsSection = resolvePortfolioProjects(profile, connections)
   return {
-    name: profile.name,
-    hero: resolvePortfolioHero(profile, connections, uploadedPortrait),
+    name: hero.displayName,
+    hero,
     about: resolvePortfolioAbout(profile),
     skillsSection: resolvePortfolioSkills(profile, connections),
     approach: resolvePortfolioApproach(profile),
@@ -73,6 +83,7 @@ export function portfolioData(profile, uploadedPortrait) {
     contact: {
       linkedin,
       email: mailtoUrl(email),
+      ...(/^\+?[\d(). -]+$/.test(phone) && /\d/.test(phone) && { phone }),
     },
     projectBadgeDefault: { value: String(projectsSection.projects.length), detail: 'Featured' },
     experience: connections.entries('experience').map(entry => ({ ...entry, bullets: lines(entry) })),

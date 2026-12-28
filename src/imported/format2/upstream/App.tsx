@@ -9,6 +9,7 @@ import FormattedText from '../../../FormattedText.jsx';
 import { approachIcons } from '../../../approachIcons';
 import { applyFormat2Theme, readStoredTheme, storeFormat2Theme } from '../../lib/format2Theme.js';
 import { portfolioTarget, previewTarget } from '../../../portfolioNavigation';
+import { portfolioSections } from '../../../portfolioSections';
 
 const NAV_ITEMS = [
   { label: 'Intro', href: '#intro' },
@@ -152,7 +153,7 @@ const App: React.FC<{
   // Scroll To Top State
   const [showScrollTop, setShowScrollTop] = useState(false);
   const { displayName, initials: logoInitials, availability, introduction: aboutText, headline: heroTaglineText } = hero;
-  const { email: emailUrl, linkedin: linkedInUrl } = data.contact;
+  const { email: emailUrl, linkedin: linkedInUrl, phone } = data.contact;
   const scheduleCallUrl = emailUrl ? `${emailUrl}?subject=${encodeURIComponent('Meeting request')}` : '';
   const coreSkills = hero.coreSkills.join(", ");
   const profilePhotoAlt = displayName || data.name.trim() || "Profile photo";
@@ -198,13 +199,8 @@ const App: React.FC<{
       achievements: rawAchievements.map((line: unknown) => String(line ?? "").trim()).filter(Boolean),
     };
   });
-  const hasExperience = profileExperience.length > 0;
-  const hasProjects = Boolean(data?.projectsSection?.projects?.length);
-  const hasAbout = Boolean(data.about.subtitle || data.about.cards.length);
-  const hasRadar = skillsSection.axes.some(axis => axis.label);
-  const hasCoreSkills = Boolean(skillsSection.description || skillsSection.tools.length || hasRadar);
-  const hasRibbon = skillsSection.logos.length > 0;
-  const hasApproach = Boolean(approach.headline || approach.subtext || approach.quote || approach.cards.length || approach.steps.length);
+  const { experience: hasExperience, projects: hasProjects, about: hasAbout, radar: hasRadar,
+    coreSkills: hasCoreSkills, ribbon: hasRibbon, approach: hasApproach } = portfolioSections(data);
   const navItems = NAV_ITEMS.filter(item => ({
     '#intro': true, '#about': hasAbout, '#skills': hasCoreSkills || hasRibbon, '#approach': hasApproach,
     '#experience': hasExperience, '#projects': hasProjects,
@@ -479,6 +475,9 @@ const App: React.FC<{
                 >
                   <LinkedInIcon size={16} className="group-hover:scale-110 transition-all duration-300" />
                   View Profile
+                </a>}
+                {phone && <a {...portfolioTarget('intro/contact/phone')} href={`tel:${phone.replace(/[^+\d]/g, '')}`}>
+                  {phone}
                 </a>}
              </div>
 

@@ -2,6 +2,8 @@
 
 This is the current product specification. The [engineering plan](engineering-plan.md) records the assessed implementation, proposals and approval gates. The [competitive research](research/competitive-analysis/README.md) remains historical evidence.
 
+Folio Studio is pre-release and has no external users. Obsolete portfolio-only Experience entries and overrides are discontinued without a dedicated migration.
+
 ## Product and document model
 
 Folio Studio is a resume-first builder. Create and format a resume, optionally choose a compatible portfolio design, reuse its information, customize eligible portfolio fields, preview, and explicitly publish. A person should be able to maintain the website without knowing Git, HTML or deployment tooling. Resume creation and PDF download work independently of the portfolio.
@@ -39,9 +41,15 @@ The resume owns linked information. Edits, additions, deletions, renames and reo
 
 Use one mode control where appropriate. Capabilities can differ by field. Exclude hidden information from the public payload, embedded JSON, HTML, metadata and automatically selected assets. Conditional rendering alone offers no payload protection.
 
+Users choose visibility for supported information, including email and mobile number. Preserve established defaults where practical. A previously unpublished field such as the dedicated mobile number remains hidden until selected.
+
 ## Publishing, recovery and feedback
 
 Publishing is always an explicit action. Review what will become public, the destination, and whether the operation creates, updates or republishes a site. A person may republish unchanged content after destination and authorization checks. Resume or portfolio edits, saves, duplication, template changes and PDF download never trigger publication. Updates should reuse a valid authorized destination with minimal interaction. Show uncertain outcomes and enable recovery without assuming a failed response means no remote changes. Continuous monitoring is outside scope.
+
+Generate the confirmation checklist from the resolved site and selected files. Include the destination, public sections and contacts, labels for hidden fields or sections, included images and files, and the resume-download choice. Offer preview, back or cancel, and explicit confirmation without individual acknowledgements. The reviewed files are the files submitted.
+
+Resume download is an explicit choice. Users may include an unchanged local PDF or link to a public Drive PDF. Disabling the choice excludes the file and link from the next output. When enabled, show “The downloadable resume may contain information that is hidden on your portfolio website.” Site visibility does not redact an explicitly selected PDF.
 
 Prefer an editor that preserves local work during connectivity or authorization interruptions. Reauthenticate, validate the same account and remote document, then resume revision and conflict handling. Keep edits private if identity changes. Communicate a local or cloud failure accurately, offer retry, and claim recovery only when local persistence succeeded. A failed copy leaves the source and any pending template switch intact. The user may explicitly proceed without a backup after seeing the failure.
 

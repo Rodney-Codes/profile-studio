@@ -454,7 +454,7 @@ function App() {
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
             <PublishPortfolio key={`publish:${draft}`} draft={draft} profile={portfolioProfile}
-              getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} />
+              getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
           </div>
           <details className="resume-design-picker">
             <summary>Portfolio templates <small>{templateLabel}</small></summary>

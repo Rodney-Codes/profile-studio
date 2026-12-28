@@ -1,3 +1,4 @@
+import { resolvePortfolioField } from './portfolioFieldMode'
 import { resumeSources } from './resumeSources'
 import { loadPortfolioLogos } from './portfolioLogos'
 
@@ -24,7 +25,7 @@ export function radarScore(value) {
 export function resolvePortfolioSkills(profile, connections) {
   const { description, toolsHeading, ribbonHeading, ribbonSubtitle, axes, logos } = profile.portfolioSkills
   const sources = new Map(resumeSources(profile.blocks).flatMap(group => group.options.map(option => [option.id, option.text])))
-  const resolve = field => (field.source === 'manual' ? field.text : sources.get(field.source) ?? '').trim()
+  const resolve = field => resolvePortfolioField(field, source => sources.get(source))
   return {
     description: resolve(description),
     toolsHeading: toolsHeading.trim(),

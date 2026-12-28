@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import PortfolioSourcePicker from './PortfolioSourcePicker'
 import InlineTextEditor from './InlineTextEditor.jsx'
 import { resumeSectionBlocks } from './resumeModel'
-import { collectionSettings } from './resumeConnections'
 import { sourceLabel } from './resumeSources'
 import { portfolioTarget } from './portfolioNavigation'
+import { changePortfolioFieldMode } from './portfolioFieldMode'
+import FormattedText from './FormattedText'
 
 function EntryConnections({ kind, block, connections, selection, title, actions, added }) {
   const [open, setOpen] = useState(added)
@@ -30,17 +31,25 @@ function EntryConnections({ kind, block, connections, selection, title, actions,
       </div>
       {connections.entryFields(kind, block).map(field => <div className="hero-editor-field" key={field.id}
         {...portfolioTarget(`${target}/${field.key}`)}>
-        <PortfolioSourcePicker label={field.label} selected={field.selected} groups={connections.groups}
-          defaultLabel={block.custom ? 'No source' : 'Automatic'} allowCustom
+        <PortfolioSourcePicker label={field.label} selected={field.hidden ? 'hidden' : field.selected} groups={connections.groups}
+          defaultLabel={block.custom ? 'No source' : 'Linked automatically'} allowCustom allowHidden
           defaultStatus={field.automatic ? sourceLabel(field.automatic) : block.custom ? '' : 'No matching field in this entry.'}
-          onChange={source => actions.setField(field.key, { source, text: field.customText })} />
-        {field.selected === 'manual' && (field.key === 'body'
+          onChange={selection => {
+            const current = { source: field.selected, text: field.customText, hidden: field.hidden }
+            const next = changePortfolioFieldMode(current, selection,
+              source => source ? connections.text(source) : field.automatic?.text,
+              field.key === 'body', () => window.confirm(`Replace the custom ${field.label.toLowerCase()} with the current resume value?`))
+            if (next !== current) actions.setField(field.key, next)
+          }} />
+        {!field.hidden && field.selected === 'manual' && (field.key === 'body'
           ? <InlineTextEditor label={`${field.label} text`} value={field.customText} portfolioInput
             onChange={text => actions.setField(field.key, { source: 'manual', text })} />
           : <label className="field"><span>{field.key === 'url' ? 'Project URL' : `${field.label} text`}</span>
             <input data-portfolio-input type={field.key === 'url' ? 'url' : 'text'} value={field.customText}
               onChange={event => actions.setField(field.key, { source: 'manual', text: event.target.value })} />
           </label>)}
+        {!field.hidden && field.selected !== 'manual' && field.current?.text &&
+          <p className="linked-portfolio-value"><FormattedText value={field.current.text} /></p>}
       </div>)}
     </div>}
   </details>
@@ -48,7 +57,7 @@ function EntryConnections({ kind, block, connections, selection, title, actions,
 
 export default function PortfolioCollectionConnections({ kind, profile, connections, setSource, selection, onChange }) {
   const [addedId, setAddedId] = useState(null)
-  const settings = collectionSettings(profile, kind)
+  const settings = profile.portfolioProjects
   const selected = connections.choices[kind]
   const entries = connections.collection(kind)
   const sectionNames = selected ? profile.blocks.find(block => block.id === selected)?.heading
@@ -57,7 +66,6 @@ export default function PortfolioCollectionConnections({ kind, profile, connecti
     id: block.id, label: `Heading ${block.level}`, text: block.heading,
   }))
   const count = connections.entries(kind).length
-  const cardLabel = kind === 'experience' ? 'Experience' : 'Project'
 
   function addEntry() {
     const id = crypto.randomUUID()
@@ -98,12 +106,12 @@ export default function PortfolioCollectionConnections({ kind, profile, connecti
       onChange={source => setSource(kind, source)} />
     <p className="connection-source">{count
       ? `${count} ${count === 1 ? 'entry' : 'entries'} shown on the portfolio.`
-      : `This section is hidden until an entry has a ${kind === 'experience' ? 'role' : 'title'}.`}</p>
+      : 'This section is hidden until an entry has a title.'}</p>
     {entries.map((block, index) => <EntryConnections key={block.id} kind={kind} block={block}
-      title={`${cardLabel} ${index + 1}`} actions={entryActions(block.id, index)} added={block.id === addedId}
+      title={`Project ${index + 1}`} actions={entryActions(block.id, index)} added={block.id === addedId}
       connections={connections} selection={selection} />)}
     <div className="collection-entry-actions">
-      <button className="add-entry" type="button" onClick={addEntry}>+ {kind === 'experience' ? 'Add more details' : 'Add project'}</button>
+      <button className="add-entry" type="button" onClick={addEntry}>+ Add project</button>
       {settings.order.length > 0 && <button className="text-button" type="button"
         onClick={() => onChange({ ...settings, order: [] })}>Use resume order</button>}
     </div>

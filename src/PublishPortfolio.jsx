@@ -2,9 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { publicHttpUrl } from './publicHttpUrl'
 import { useCloudflarePublishing } from './cloudflarePublishing'
 import { deploymentStatus, githubRequest, submitGithubPublish } from './githubPublishing'
+import { portfolioPublicationReview } from './portfolioPublicationReview'
 
-export default function PublishPortfolio({ draft, profile, getPreviewData, uploadedPortrait }) {
+const resumePrivacyNotice = 'The downloadable resume may contain information that is hidden on your portfolio website.'
+
+export default function PublishPortfolio({ draft, profile, getPreviewData, uploadedPortrait, previewHref }) {
   const dialog = useRef(null)
+  const reviewHeading = useRef(null)
+  const reviewButton = useRef(null)
+  const [review, setReview] = useState(null)
   const [source, setSource] = useState('none')
   const [pdf, setPdf] = useState(null)
   const [link, setLink] = useState('')
@@ -24,8 +30,11 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
   const cloudflareSetupRequired = cloudflare.session?.enabled === false
   const manualCloudflare = isCloudflare && (cloudflareMethod === 'manual' || cloudflareSetupRequired)
   const directCloudflare = isCloudflare && !manualCloudflare
-  const publishLabel = destination === 'github' ? 'Publish to GitHub Pages'
-    : directCloudflare ? 'Publish to Cloudflare Pages' : 'Download website ZIP'
+  const publishesDirectly = destination === 'github' || directCloudflare
+  const destinationName = destination === 'github' ? `GitHub Pages · ${github?.login}/${repo.trim()}`
+    : directCloudflare ? `Cloudflare Pages · ${cloudflare.session?.accounts.find(({ id }) => id === cloudflare.account)?.name ?? ''} / ${cloudflare.project.trim()}`
+      : manualCloudflare ? 'Website ZIP for Cloudflare Pages' : 'Website ZIP'
+  const destinationKey = JSON.stringify([destination, directCloudflare, github?.login, repo.trim(), cloudflare.account, cloudflare.project.trim()])
   const photo = profile.portfolioHero.photo
   const needsPhoto = photo.source === 'drive' && !uploadedPortrait
 
@@ -125,7 +134,16 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
     catch (cause) { setError(cause.message) }
   }
 
-  async function exportWebsite(event) {
+  useEffect(() => {
+    if (review) reviewHeading.current?.focus()
+  }, [review])
+
+  function backFromReview() {
+    setReview(null)
+    requestAnimationFrame(() => reviewButton.current?.focus())
+  }
+
+  async function prepareReview(event) {
     event.preventDefault()
     if (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing')) return
     setError('')
@@ -141,11 +159,41 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
     }
     setExporting(true)
     try {
-      const { buildPortfolioWebsite, downloadPortfolioWebsite } = await import('./exportPortfolioWebsite')
-      const files = await buildPortfolioWebsite(getPreviewData(profile, uploadedPortrait), { pdf: source === 'pdf' ? pdf : null, driveUrl })
+      const { buildPortfolioWebsite } = await import('./exportPortfolioWebsite')
+      const data = getPreviewData(profile, uploadedPortrait)
+      const selectedPdf = source === 'pdf' ? pdf : null
+      const files = await buildPortfolioWebsite(data, { pdf: selectedPdf, driveUrl })
       if (isCloudflare && Object.values(files).some(file => file.byteLength > 25 * 1024 * 1024)) {
         throw new Error('Cloudflare Pages accepts files up to 25 MiB. Reduce the size of the included photo or PDF, then try again.')
       }
+      if (!dialog.current.open) return
+      const previous = destination === 'github' && deployment?.repo === repo.trim() ? deployment
+        : directCloudflare && cloudflare.deployment?.project === cloudflare.project.trim() ? cloudflare.deployment : null
+      setReview({
+        ...portfolioPublicationReview(profile, data, files, selectedPdf, driveUrl),
+        files, destinationName, destinationKey, publishesDirectly, previous: previous?.state,
+      })
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function confirmPublication() {
+    if (!review || exporting) return
+    if (review.destinationKey !== destinationKey
+      || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))
+      || (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing'))) {
+      backFromReview()
+      setError('The destination changed or is unavailable. Review your website again before continuing.')
+      return
+    }
+    setExporting(true)
+    setError('')
+    const { files } = review
+    setReview(null)
+    try {
       if (destination === 'github') {
         setDeployment(null)
         const result = await submitGithubPublish(repo.trim(), files)
@@ -153,6 +201,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
       } else if (directCloudflare) {
         await cloudflare.publish(files)
       } else {
+        const { downloadPortfolioWebsite } = await import('./exportPortfolioWebsite')
         downloadPortfolioWebsite(files)
         setExported(true)
       }
@@ -165,10 +214,39 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
 
   return <>
     <button type="button" className="editor-action" onClick={() => dialog.current.showModal()}>Publish Portfolio Website</button>
-    <dialog ref={dialog} className="publish-dialog" aria-labelledby="publish-heading">
+    <dialog ref={dialog} className="publish-dialog" aria-labelledby="publish-heading"
+      onClose={() => setReview(null)} onCancel={event => {
+        if (review) { event.preventDefault(); backFromReview() }
+      }}>
       <h2 id="publish-heading">Publish Portfolio Website</h2>
       <p>Publish with GitHub Pages or Cloudflare Pages, or download the website files.</p>
-      {profile.resumeCompilation ? <form onSubmit={exportWebsite}>
+      {review && <section aria-labelledby="publication-review-heading">
+        <h3 id="publication-review-heading" tabIndex={-1} ref={reviewHeading}>Review your website</h3>
+        <p><strong>Destination</strong> {review.destinationName}</p>
+        {review.publishesDirectly && <p>{review.previous === 'live'
+          ? 'Publishing replaces the current public website.'
+          : review.previous ? 'A previous publication may be incomplete. Publishing sends these files to the selected destination.'
+            : 'Publishing makes this information public or replaces an existing website at this destination.'}
+          {' '}You can publish again even if the content is unchanged.</p>}
+        <ul>
+          <li><strong>Public sections</strong> {review.sections.join(', ')}</li>
+          <li><strong>Public contact information</strong> {review.contact.map(([label, value]) => `${label}: ${value}`).join(', ') || 'None'}</li>
+          <li><strong>Hidden on the website</strong> {review.hidden.join(', ') || 'None'}</li>
+          <li><strong>Resume download</strong> {review.resume || 'Not included'}</li>
+          <li><strong>Portfolio images</strong> {review.images.join(', ') || 'None'}</li>
+          <li><strong>Website files</strong> {review.fileNames.join(', ')}</li>
+        </ul>
+        {review.resume && <p>{resumePrivacyNotice}</p>}
+        <p><a href={previewHref} target="_blank" rel="noopener">Preview the portfolio draft ↗</a></p>
+        <div className="publish-actions">
+          <button type="button" className="text-button" onClick={backFromReview}>Back</button>
+          <button type="button" className="text-button" onClick={() => dialog.current.close()}>Cancel</button>
+          <button type="button" className="editor-action" onClick={confirmPublication}>
+            {review.publishesDirectly ? 'Confirm publication' : 'Download website ZIP'}
+          </button>
+        </div>
+      </section>}
+      {profile.resumeCompilation ? <form hidden={Boolean(review)} onSubmit={prepareReview}>
         <label className="field"><span>Destination</span>
           <select value={destination} disabled={exporting} onChange={event => chooseDestination(event.target.value)}>
             <option value="zip">Download website ZIP</option>
@@ -264,6 +342,7 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
             type="url" value={link} required onChange={event => setLink(event.target.value)} />
           <small id="publish-drive-help">Set this PDF to Anyone with the link in Google Drive.</small>
         </div>}
+        {source !== 'none' && <p>{resumePrivacyNotice}</p>}
         <p>The website and any included photo or resume will be public when uploaded to a public host.</p>
         {error && <p role="alert">{error}</p>}
         {exported && (manualCloudflare ? <>
@@ -284,11 +363,11 @@ export default function PublishPortfolio({ draft, profile, getPreviewData, uploa
           {deployment.runUrl && <a href={deployment.runUrl} target="_blank" rel="noopener">View Actions run</a>}
         </div>}
         <div className="publish-actions">
-          {(!directCloudflare || cloudflare.account) && <button className="editor-action" type="submit"
+          {(!directCloudflare || cloudflare.account) && <button ref={reviewButton} className="editor-action" type="submit"
             disabled={exporting || (source === 'pdf' && !pdf)
               || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))
               || (directCloudflare && cloudflare.deployment?.state === 'publishing')}>
-            {exporting ? 'Preparing website…' : publishLabel}
+            {exporting ? 'Preparing website…' : 'Review website'}
           </button>}
           <button className="text-button" type="button" onClick={() => dialog.current.close()}>Close</button>
         </div>

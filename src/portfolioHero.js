@@ -1,3 +1,4 @@
+import { resolvePortfolioField } from './portfolioFieldMode'
 import { publicHttpUrl } from './publicHttpUrl'
 import { plainInlineText } from './resumeText.js'
 
@@ -74,10 +75,19 @@ export function loadPortfolioHero(saved, profile) {
 
 export function resolvePortfolioHero(profile, connections, uploadedPortrait = '') {
   const hero = profile.portfolioHero
-  const text = field => field.source === 'manual' ? field.text.trim() : connections.text(field.source)
+  const text = field => resolvePortfolioField(field, connections.text)
   const photo = hero.photo
   const availability = availabilityOptions.filter(option => hero.availability.includes(option.id)).map(option => option.id)
   const image = photo.source === 'url' ? publicHttpUrl(photo.url) : ''
+  const badges = Object.fromEntries(heroBadgeOptions
+    .filter(({ id }) => id !== 'experience' || connections.entries('experience').length)
+    .map(({ id, fields }) => [id, Object.fromEntries(fields.flatMap(([key]) => {
+      const value = hero.badges[id]?.[key]
+      return typeof value === 'string' ? [[key, value]] : []
+    }))]))
+  if (badges.experience && connections.choices.yearsBadge) {
+    badges.experience.value = plainInlineText(connections.text(connections.choices.yearsBadge))
+  }
   return {
     displayName: plainInlineText(text(hero.displayName)),
     initials: plainInlineText(text(hero.initials)),
@@ -85,16 +95,12 @@ export function resolvePortfolioHero(profile, connections, uploadedPortrait = ''
     headline: text(hero.headline),
     introduction: text(hero.introduction),
     badges: {
-      ...hero.badges,
-      experience: {
-        ...hero.badges.experience,
-        ...(connections.choices.yearsBadge ? { value: plainInlineText(connections.text(connections.choices.yearsBadge)) } : {}),
-      },
+      ...badges,
       skills: {
         label: connections.skillValues.skillBadgeTop,
         detail: connections.skillValues.skillBadgeBottom
           ? `${connections.skillValues.skillBadgeBottom}${profile.blankDraft ? '' : ' Expert'}` : '',
-        ...hero.badges.skills,
+        ...badges.skills,
         ...(connections.choices.skillBadgeTop ? { label: connections.skillValues.skillBadgeTop } : {}),
         ...(connections.choices.skillBadgeBottom ? { detail: connections.skillValues.skillBadgeBottom } : {}),
       },
