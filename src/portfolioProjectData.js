@@ -28,11 +28,11 @@ export function resolvePortfolioProjects(profile, connections) {
   const images = projectImages(imageLinks)
   return {
     subtitle: (subtitle.source === 'manual' ? subtitle.text : source?.text ?? '').trim(),
-    projects: connections.entries('projects').map((entry, index) => {
+    projects: connections.entries('projects').map(({ url, ...entry }, index) => {
       const image = projectImageAt(images, index)
       return {
         ...entry,
-        repoUrl: publicHttpUrl(entry.url),
+        repoUrl: publicHttpUrl(url),
         imageUrl: image?.url ?? '',
         imageId: image?.id,
       }

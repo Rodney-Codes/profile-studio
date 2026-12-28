@@ -12,6 +12,7 @@ const inactiveValues = [
   'UNSELECTED_PHOTO_CUTOUT',
   'PRIVATE_RESUME_DETAIL',
   'EDITOR_ONLY_VALUE',
+  'REJECTED_PROJECT_LINK',
 ]
 const summary = exampleProfile.blocks[0]
 const publicOutputProfile = {
@@ -23,6 +24,8 @@ const publicOutputProfile = {
     { ...summary, body: storeInlineRun(linkedIntro, 7) },
     ...exampleProfile.blocks.slice(1).map(block => block.id === 'role'
       ? { ...block, fields: [{ id: 'company', value: 'Fixture Works', slot: 0 }] }
+      : block.id === 'project-a' ? { ...block, url: 'ftp://assets.example.test/REJECTED_PROJECT_LINK' }
+      : block.id === 'project-b' ? { ...block, url: 'https://projects.example.test/accepted' }
       : block),
     { id: 'unused', level: 1, heading: 'Private notes', body: 'UNSELECTED_HEADLINE_SOURCE', fields: [], format: 'paragraph' },
   ],
@@ -76,6 +79,9 @@ function inspectWebsite(files, { pdf = false } = {}) {
       bullets: ['Improved onboarding.'],
     }],
   })
+  expect(payload.data.projectsSection.projects.map(project => project.repoUrl)).toEqual([
+    '', 'https://projects.example.test/accepted',
+  ])
   if (pdf) {
     expect(payload.resumeLink).toEqual({ href: './resume.pdf', label: 'Download Resume PDF', download: true })
     expect(Buffer.from(files['resume.pdf'])).toEqual(pdfBytes)
