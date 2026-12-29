@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import ResumeFrame from './ResumeFrame'
 import PortfolioFrame from './PortfolioFrame'
 import { isDriveDraft, preparePortfolio } from './profileDrafts'
+import { groupRevisionDocuments } from './namedDocumentSync'
+import { createPendingRevisionStore } from './pendingRevisionStore'
 import { resumeDesigns } from './resumeDesigns'
 import { loadProfile, portfolioData } from './templates'
 import { portfolioPreviewPath } from './studioPaths'
 
 function ignoreSelection() {}
 
-export default function NamedDocuments({ store, onExpired }) {
+export default function NamedDocuments({ store, onExpired, onOpenDocument, sessionActive, assertSessionActive }) {
   const dialog = useRef(null)
   const heading = useRef(null)
   const operationId = useRef(0)
@@ -40,7 +42,42 @@ export default function NamedDocuments({ store, onExpired }) {
 
   function refresh() {
     setList(null)
-    return run(() => store.listNamedDocuments(), setList)
+    return run(async () => {
+      const listed = await store.listNamedDocuments({ includeRevisions: true })
+      const revisions = groupRevisionDocuments(listed.folder, listed.revisionRecords ?? [])
+      return {
+        documents: listed.documents,
+        unavailable: listed.unavailable,
+        revisionDocs: revisions.documents,
+        revisionFolder: revisions.folder,
+      }
+    }, setList)
+  }
+
+  function openRevision(doc) {
+    return run(async () => {
+      assertSessionActive()
+      const pendingStore = createPendingRevisionStore()
+      await store.reconcilePendingRevision(doc.documentId, pendingStore, { assertSessionActive })
+      const { records } = await store.listRevisionDocuments({ documentId: doc.documentId })
+      const { analyzeRevisionGraph } = await import('./revisionGraph')
+      const graph = analyzeRevisionGraph(records, { documentId: doc.documentId })
+      if (graph.status !== 'clean' || !graph.heads[0]?.file) {
+        throw new Error('This document cannot be opened for editing until its Drive history is complete and conflict-free.')
+      }
+      const { envelope } = await store.readRevisionRecord(graph.heads[0].file, doc.folder)
+      if (envelope.resume?.templateId !== 'blocks' || !Object.hasOwn(resumeDesigns, envelope.resume.appearanceId)) {
+        throw new Error('This resume uses an unavailable template.')
+      }
+      if (envelope.portfolio !== null && envelope.portfolio?.templateId !== 'data') {
+        throw new Error('This portfolio uses an unavailable template.')
+      }
+      return envelope
+    }, envelope => {
+      assertSessionActive()
+      onOpenDocument(envelope)
+      dialog.current.close()
+    })
   }
 
   function open(entry) {
@@ -101,8 +138,20 @@ export default function NamedDocuments({ store, onExpired }) {
         {preview === 'resume' ? <ResumeFrame profile={opened.profile} ready={Boolean(pdf)} onPreview={setPdf} />
           : <PortfolioFrame profile={opened.profile} previewUrl={portfolioPreviewPath} getPreviewData={() => opened.site} onSelect={ignoreSelection} />}
       </> : list && <>
-        {!list.documents.length && !list.unavailable && <p>No named resumes found.</p>}
+        {!list.documents.length && !list.revisionDocs?.length && !list.unavailable && <p>No named resumes found.</p>}
         {list.unavailable > 0 && <p role="status">Some saved records could not be listed safely.</p>}
+        {list.revisionDocs?.length > 0 && <ul>{list.revisionDocs.map(doc => <li key={doc.documentId}>
+          {doc.graph.status === 'clean' && onOpenDocument && sessionActive ? (
+            <button type="button" className="text-button" disabled={busy} onClick={() => openRevision(doc)}>
+              {doc.name}
+            </button>
+          ) : (
+            <span>{doc.name} · <small>{doc.graph.status === 'fork' || doc.graph.status === 'tombstone-conflict'
+              ? 'Sync conflict' : doc.graph.status === 'incomplete' ? 'Incomplete history' : 'Unavailable'}</small></span>
+          )}
+          {list.revisionDocs.some(other => other !== doc && other.name === doc.name) &&
+            <small> · {doc.documentId}</small>}
+        </li>)}</ul>}
         <ul>{list.documents.map(entry => <li key={entry.fileId}>
           <button type="button" className="text-button" disabled={busy} onClick={() => open(entry)}
             aria-describedby={`named-resume-${entry.fileId}`}>

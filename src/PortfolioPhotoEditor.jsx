@@ -4,7 +4,7 @@ import { portfolioTarget } from './portfolioNavigation'
 import { prepareDrivePortrait } from './drivePortrait'
 import { photoPlacement, photoSize } from './portfolioHero'
 
-export default function PortfolioPhotoEditor({ photo, onChange, store, draft, portrait, onExpired, assertSessionActive }) {
+export default function PortfolioPhotoEditor({ photo, onChange, store, draft, portrait, onExpired, assertSessionActive, disabledReason }) {
   const [processing, setProcessing] = useState(false)
   const [error, setError] = useState('')
   const update = useRef(onChange)
@@ -137,7 +137,7 @@ export default function PortfolioPhotoEditor({ photo, onChange, store, draft, po
         {portrait?.missing && !processing && <p className="connection-source">This draft has no saved photo. You can upload one above.</p>}
         {portrait?.url && !processing && <p className="connection-source" role="status">{photo.driveCutout ? 'Background removed. Photo saved.' : 'Photo saved.'}</p>}
         {portrait?.error && <p className="hero-photo-error" role="alert">{portrait.error}</p>}
-      </> : <p className="connection-source">Sign in to connect to Google Drive and use this photo source.</p>)}
+      </> : <p className="connection-source">{disabledReason || 'Sign in to connect to Google Drive and use this photo source.'}</p>)}
       {hasPhoto && <fieldset className="portrait-size">
         <legend>Photo size</legend>
         {['width', 'height'].map(dimension => {

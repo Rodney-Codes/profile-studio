@@ -476,9 +476,10 @@ test('S2/S5/S6/S9: query validation, tampered pending payload, folder/MIME misma
   overflowStatus = 200
 
   // Direct readRevisionRecord verification (valid + MIME/folder mismatch).
-  const readOk = await store.readRevisionRecord(files.get('other-file'))
+  const readOk = await store.readRevisionRecord(files.get('other-file'), 'folder-1')
   assert.equal(readOk.envelope.revisionId, otherDocEnv.revisionId)
-  await assert.rejects(store.readRevisionRecord({ ...files.get('other-file'), mimeType: 'text/plain' }), /unavailable/)
+  await assert.rejects(store.readRevisionRecord({ ...files.get('other-file'), mimeType: 'text/plain' }, 'folder-1'), /unavailable/)
+  await assert.rejects(store.readRevisionRecord({ ...files.get('other-file'), parents: ['foreign-folder'] }, 'folder-1'), /unavailable/)
 
   const allow = () => {}
 

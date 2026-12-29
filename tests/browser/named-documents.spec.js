@@ -79,3 +79,149 @@ test('the legacy browser adapter cannot send an ETag that the media response did
   expect(drive.uploads.at(-1)).toEqual({ key: 'resume-portfolio-blank', expected: undefined })
   expect(drive.data('resume-portfolio-blank')).toEqual(seed)
 })
+
+test('Stage 3C.2C: opens a schema 2 named document, preserves local autosave, manually syncs immutable revisions, and blocks stale sync', async ({ page, context }) => {
+  const { buildRevisionAppProperties, createRevisionEnvelope } = await import('../../src/revisionGraph.js')
+  const docId = '11111111-1111-4111-8111-111111111111'
+  const rev1 = await createRevisionEnvelope({
+    documentId: docId,
+    revisionId: '22222222-2222-4222-8222-222222222222',
+    parentRevisionIds: [],
+    op: 'save',
+    name: 'Principal Resume',
+    resume: {
+      templateId: 'blocks',
+      appearanceId: 'modern',
+      content: {
+        name: 'Dana Named',
+        blocks: [{ id: 'summary', level: 1, heading: 'Summary', body: 'Initial named body.', fields: [], format: 'paragraph' }],
+      },
+    },
+    portfolio: null,
+  })
+
+  const revFiles = new Map([
+    ['file-rev-1', {
+      id: 'file-rev-1', name: rev1.name, mimeType: 'application/json', parents: ['folder'],
+      ownedByMe: true, trashed: false, appProperties: buildRevisionAppProperties(rev1), payload: JSON.stringify(rev1),
+    }],
+  ])
+  let seq = 1
+  const createdUploads = []
+  let simulateRemoteFork = false
+
+  await context.route('https://www.googleapis.com/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const q = url.searchParams.get('q') ?? ''
+    if (url.pathname === '/drive/v3/files' && request.method() === 'GET' && q.includes("value='folder'")) {
+      return route.fulfill({ json: { files: [{ id: 'folder', ownedByMe: true }] } })
+    }
+    if (url.pathname === '/drive/v3/files' && request.method() === 'GET' && q.includes('folio-document')) {
+      const list = [...revFiles.values()]
+      if (simulateRemoteFork) {
+        const forkRev = await createRevisionEnvelope({
+          documentId: docId,
+          revisionId: '99999999-9999-4999-8999-999999999999',
+          parentRevisionIds: [rev1.revisionId],
+          op: 'save',
+          name: rev1.name,
+          resume: rev1.resume,
+          portfolio: null,
+        })
+        list.push({
+          id: 'file-rev-fork', name: forkRev.name, mimeType: 'application/json', parents: ['folder'],
+          ownedByMe: true, trashed: false, appProperties: buildRevisionAppProperties(forkRev), payload: JSON.stringify(forkRev),
+        })
+      }
+      return route.fulfill({ json: { incompleteSearch: false, files: list } })
+    }
+    if (url.pathname === '/drive/v3/files/generateIds') {
+      return route.fulfill({ json: { ids: [`reserved-rev-${++seq}`] } })
+    }
+    if (url.pathname.startsWith('/upload/drive/v3/files') && request.method() === 'POST') {
+      const bodyText = request.postDataBuffer().toString('utf8')
+      const parts = bodyText.split(/--folio-[^\r\n]+/)
+      const meta = JSON.parse(parts[1].slice(parts[1].indexOf('\r\n\r\n') + 4).trim())
+      const payload = parts[2].slice(parts[2].indexOf('\r\n\r\n') + 4).trim()
+      if (meta.appProperties?.kind === 'folio-document-revision') {
+        const rec = { id: meta.id, name: meta.name, mimeType: 'application/json', parents: meta.parents, ownedByMe: true, trashed: false, appProperties: meta.appProperties, payload }
+        revFiles.set(meta.id, rec)
+        createdUploads.push(JSON.parse(payload))
+        return route.fulfill({ json: rec })
+      }
+    }
+    if (url.pathname.startsWith('/drive/v3/files/') && request.method() === 'GET') {
+      const id = url.pathname.split('/').at(-1)
+      const rec = revFiles.get(id)
+      if (rec) {
+        if (url.searchParams.get('alt') === 'media') {
+          return route.fulfill({ contentType: 'application/json', body: rec.payload })
+        }
+        return route.fulfill({ json: rec })
+      }
+    }
+    return route.fallback()
+  })
+
+  await signIn(page)
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Named resumes' })
+  await dialog.getByRole('button', { name: 'Principal Resume' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Resume editor — Principal Resume' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('Dana Named')
+  await expect(page.getByText('Synced to Google Drive.')).toBeVisible()
+
+  // Edit locally: autosaves locally without creating a Drive revision yet.
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Dana Local Edit')
+  await expect(page.getByText('Saved on this device.')).toBeVisible()
+  expect(createdUploads).toHaveLength(0)
+
+  // Reload and reopen: local unsynced edit is preserved!
+  await page.reload()
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await dialog.getByRole('button', { name: 'Principal Resume' }).click()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('Dana Local Edit')
+  await expect(page.getByText('Saved on this device.')).toBeVisible()
+
+  // Manual Sync now writes an immutable schema 2 revision (and preserves portfolio: null when unedited).
+  await page.getByRole('button', { name: 'Sync now' }).click()
+  await expect(page.getByText('Synced to Google Drive.')).toBeVisible()
+  expect(createdUploads).toHaveLength(1)
+  expect(createdUploads[0].parentRevisionIds).toEqual([rev1.revisionId])
+  expect(createdUploads[0].resume.content.name).toBe('Dana Local Edit')
+  expect(createdUploads[0].portfolio).toBeNull()
+
+  // C2: Named document does not expose fixed-slot Drive photo storage.
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Portfolio' }).click()
+  await page.locator('summary', { hasText: 'Profile photo' }).click()
+  await page.getByRole('combobox', { name: 'Photo source' }).selectOption('drive')
+  await expect(page.getByText('Google Drive photo storage is not enabled for named documents yet.')).toBeVisible()
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Resume' }).click()
+
+  // C1: Missing/corrupted sync anchor preserves unsynced local draft and blocks Sync now.
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Dana Preserved Unsynced')
+  await page.evaluate(id => localStorage.removeItem(`folio-sync:test-account:doc:${id}`), docId)
+  await page.reload()
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await dialog.getByRole('button', { name: 'Principal Resume' }).click()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('Dana Preserved Unsynced')
+  await expect(page.getByText(/Sync paused\. Local sync state could not be verified/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sync now' })).toBeDisabled()
+
+  // Remote conflict prevents unsafe write when reopened cleanly.
+  await page.evaluate(id => {
+    localStorage.removeItem(`folio-draft:google:test-account:doc:${id}`)
+    localStorage.removeItem(`folio-sync:test-account:doc:${id}`)
+  }, docId)
+  await page.reload()
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await dialog.getByRole('button', { name: 'Principal Resume' }).click()
+  await expect(dialog).toBeHidden()
+  simulateRemoteFork = true
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Dana Blocked Edit')
+  await page.getByRole('button', { name: 'Sync now' }).click()
+  await expect(page.getByText(/Sync paused\./)).toBeVisible()
+  expect(createdUploads).toHaveLength(1)
+})

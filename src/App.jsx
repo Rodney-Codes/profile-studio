@@ -6,7 +6,9 @@ import { resumeSnapshot } from './resumeHistory'
 import PortfolioFrame from './PortfolioFrame'
 import PublishPortfolio from './PublishPortfolio'
 import DrivePanel from './DrivePanel'
+import NamedDocumentSync from './NamedDocumentSync.jsx'
 import NamedDocuments from './NamedDocuments'
+import { revisionEnvelopeToProfile } from './namedDocumentSync'
 import DataPortfolioEditor from './DataPortfolioEditor'
 import ResumeEditor from './ResumeEditor'
 import ResumeImport from './ResumeImport.jsx'
@@ -43,6 +45,7 @@ function editorView() {
 
 function App() {
   const [draft, setDraft] = useState('blank')
+  const [activeDocument, setActiveDocument] = useState(null)
   const [profile, setProfile] = useState(() => loadDraft('blank'))
   const [resumePreview, setResumePreview] = useState(null)
   const currentResumePdf = resumePreview?.profile === profile ? resumePreview.pdf : null
@@ -68,6 +71,8 @@ function App() {
   const [googleError, setGoogleError] = useState('')
   const [documentId, setDocumentId] = useState(() => crypto.randomUUID())
   const documents = useRef(null)
+  const activeDraftKey = activeDocument ? `doc:${activeDocument.documentId}` : draft
+  const isNamedDocument = Boolean(activeDocument)
   const account = drive?.user.permissionId
   const hasLinkedIn = Boolean(linkedinProfileUrl(profile.linkedin))
   const portfolioTemplate = Object.hasOwn(portfolioTemplates, profile.portfolioTemplate) ? profile.portfolioTemplate : 'data'
@@ -102,6 +107,7 @@ function App() {
     }
     setDrive(null)
     setDraft('blank')
+    setActiveDocument(null)
     setProfile(loadDraft('blank'))
     setSaveError(false)
     setDocumentId(crypto.randomUUID())
@@ -117,10 +123,11 @@ function App() {
     setGoogleError('Your session expired. Sign in again to resume syncing.')
   }, [lockWorkspace])
   const portrait = useDrivePortrait(drive, draft, profile.portfolioHero.photo, onDriveExpired, (store, savedDraft, references) => {
+    if (activeDocument) return false
     const hero = profile.portfolioHero
     if (activeDrive.current !== store || draft !== savedDraft || hero.photo.source !== 'drive' || hero.photo.upload || hero.photo.driveCutout) return false
     return saveProfile({ ...profile, portfolioHero: { ...hero, photo: { ...hero.photo, ...references } } })
-  }, sessionActive, assertSessionActive)
+  }, sessionActive && !isNamedDocument, assertSessionActive)
 
   useEffect(() => {
     const restoreView = () => setView(editorView())
@@ -172,6 +179,7 @@ function App() {
   }, [draftChoice])
 
   const openDriveWorkspace = useCallback((store, next, nextProfile, acquisitionId) => {
+    setActiveDocument(null)
     setProfile(nextProfile)
     setDraft(next)
     setDocumentId(crypto.randomUUID())
@@ -377,6 +385,7 @@ function App() {
     setSessionStatus('inactive')
     setDrive(null)
     setDraft('blank')
+    setActiveDocument(null)
     setProfile(loadDraft('blank'))
     setSaveError(false)
     setDocumentId(crypto.randomUUID())
@@ -397,6 +406,10 @@ function App() {
   function update(key, value) {
     const next = { ...profile, [key]: value }
     if (view === 'portfolio' && key !== 'resumeCompilation') next.resumeCompilation = portfolioProfile.resumeCompilation
+    if (activeDocument && (key.startsWith('portfolio') || key === 'resumeConnections')) {
+      next.portfolioTemplate = next.portfolioTemplate || 'data'
+      if (!activeDocument.hasPortfolio) setActiveDocument(current => current ? { ...current, hasPortfolio: true } : current)
+    }
     return saveProfile(next)
   }
 
@@ -406,7 +419,7 @@ function App() {
       catch { return false }
     }
     try {
-      localStorage.setItem(draftStorageKey(draft, account), JSON.stringify(next))
+      localStorage.setItem(draftStorageKey(activeDraftKey, account), JSON.stringify(next))
     } catch {
       setSaveError(true)
       return false
@@ -414,6 +427,96 @@ function App() {
     setProfile(next)
     setSaveError(false)
     return true
+  }
+
+  function openNamedDocument(envelope) {
+    if (!activeDrive.current || !account) return
+    assertSessionActive()
+    const docKey = `doc:${envelope.documentId}`
+    const anchorKey = `folio-sync:${account}:${docKey}`
+    const remoteProfile = revisionEnvelopeToProfile(envelope)
+    const remoteText = JSON.stringify(remoteProfile)
+    let nextProfile = remoteProfile
+    let syncedProfileText = remoteText
+    let syncBlockedReason = ''
+    try {
+      const localRaw = localStorage.getItem(draftStorageKey(docKey, account))
+      let anchor = null
+      let anchorCorrupted = false
+      const anchorRaw = localStorage.getItem(anchorKey)
+      if (anchorRaw !== null) {
+        try {
+          anchor = JSON.parse(anchorRaw)
+          if (!anchor || typeof anchor.revisionId !== 'string' || typeof anchor.hash !== 'string') anchorCorrupted = true
+        } catch {
+          anchorCorrupted = true
+        }
+      }
+      if (localRaw === null) {
+        localStorage.setItem(draftStorageKey(docKey, account), remoteText)
+        localStorage.setItem(anchorKey, JSON.stringify({
+          revisionId: envelope.revisionId,
+          revisionHash: envelope.revisionHash,
+          hash: remoteText,
+          syncedText: remoteText,
+        }))
+      } else {
+        let localParsed
+        let localCorrupted = false
+        try { localParsed = JSON.parse(localRaw) }
+        catch { localCorrupted = true }
+        if (localCorrupted) {
+          syncBlockedReason = 'Local draft data could not be read. Syncing is paused to preserve recovery data.'
+        } else if (localRaw === remoteText) {
+          localStorage.setItem(anchorKey, JSON.stringify({
+            revisionId: envelope.revisionId,
+            revisionHash: envelope.revisionHash,
+            hash: remoteText,
+            syncedText: remoteText,
+          }))
+        } else if (!anchorCorrupted && anchor?.revisionId === envelope.revisionId) {
+          nextProfile = loadProfile({ ...localParsed, blankDraft: false })
+          syncedProfileText = anchor.syncedText ?? remoteText
+        } else {
+          // Remote revision advanced or local anchor is missing/corrupted: preserve local draft and block sync!
+          nextProfile = loadProfile({ ...localParsed, blankDraft: false })
+          syncBlockedReason = !anchorCorrupted && anchor?.revisionId && anchor.revisionId !== envelope.revisionId
+            ? 'Drive has a newer revision while this device has unsynced edits. Syncing is paused to protect your local draft.'
+            : 'Local sync state could not be verified. Syncing is paused to protect your local draft.'
+        }
+      }
+    } catch {
+      syncBlockedReason = 'Local storage is unavailable. Syncing is paused to protect your draft.'
+    }
+    setActiveDocument({
+      documentId: envelope.documentId,
+      name: envelope.name,
+      revisionId: envelope.revisionId,
+      revisionHash: envelope.revisionHash,
+      hasPortfolio: envelope.portfolio !== null,
+      syncedProfileText,
+      syncBlockedReason,
+    })
+    setProfile(nextProfile)
+    setDocumentId(crypto.randomUUID())
+    setEditorSelection(null)
+    setPreviewSelection(null)
+  }
+
+  function handleNamedDocumentSynced(envelope, syncedText) {
+    if (!activeDocument || activeDocument.documentId !== envelope.documentId) return
+    const docKey = `doc:${envelope.documentId}`
+    try {
+      localStorage.setItem(`folio-sync:${account}:${docKey}`, JSON.stringify({
+        revisionId: envelope.revisionId,
+        revisionHash: envelope.revisionHash,
+        hash: syncedText,
+        syncedText,
+      }))
+    } catch { /* Non-fatal if anchor update fails. */ }
+    setActiveDocument(current => current && current.documentId === envelope.documentId
+      ? { ...current, name: envelope.name, revisionId: envelope.revisionId, revisionHash: envelope.revisionHash, syncedProfileText: syncedText }
+      : current)
   }
 
   function changeDraft(next) {
@@ -427,6 +530,7 @@ function App() {
       setSaveError(true)
       return
     }
+    setActiveDocument(null)
     setDraft(next)
     setProfile(loadDraft(next, account))
     setDocumentId(crypto.randomUUID())
@@ -528,30 +632,38 @@ function App() {
     {drive && sessionActive && <>
     <main className="workspace">
       <aside className="editor-panel" id="editor-panel" aria-labelledby="editor-heading">
-        <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
+        <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}{activeDocument ? ` — ${activeDocument.name}` : ''}</h1></div>
 
         <div className="draft-actions">
-          <NamedDocuments key={account} store={drive} onExpired={onDriveExpired} />
-          <DrivePanel showVersions={view === 'resume'} key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
-            sessionActive={sessionActive} assertSessionActive={assertSessionActive} trackWrite={trackWrite}
-            onExpired={onDriveExpired}
-            hasSavedDraft={hasLocalDraft(draft, account)}
-            normalizeProfile={saved => loadProfile({ ...saved, blankDraft: draft === 'blank' })}
-            onReplace={saved => {
-              const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
-              return saveProfile(next) && next
-            }}
-            onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
+          <NamedDocuments key={account} store={drive} onExpired={onDriveExpired}
+            onOpenDocument={openNamedDocument} sessionActive={sessionActive} assertSessionActive={assertSessionActive} />
+          {activeDocument ? (
+            <NamedDocumentSync key={`${activeDocument.documentId}:${account}`} store={drive} document={activeDocument}
+              profile={profile} sessionActive={sessionActive} assertSessionActive={assertSessionActive}
+              onSynced={handleNamedDocumentSynced} onExpired={onDriveExpired} />
+          ) : (
+            <DrivePanel showVersions={view === 'resume'} key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
+              sessionActive={sessionActive} assertSessionActive={assertSessionActive} trackWrite={trackWrite}
+              onExpired={onDriveExpired}
+              hasSavedDraft={hasLocalDraft(draft, account)}
+              normalizeProfile={saved => loadProfile({ ...saved, blankDraft: draft === 'blank' })}
+              onReplace={saved => {
+                const next = loadProfile({ ...saved, blankDraft: draft === 'blank' })
+                return saveProfile(next) && next
+              }}
+              onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))} />
+          )}
           {view === 'resume' && <DownloadResume name={profile.name} pdf={currentResumePdf} />}
         </div>
 
         <div hidden={view !== 'resume'}>
           <div className="draft-actions">
-            <select aria-label="Resume draft" value={draft} onChange={event => changeDraft(event.target.value)}>
+            <select aria-label="Resume draft" value={activeDocument ? '' : draft} onChange={event => changeDraft(event.target.value)}>
+              {activeDocument && <option value="" disabled>{activeDocument.name}</option>}
               <option value="existing">Existing draft</option>
               <option value="blank">Start from scratch</option>
             </select>
-            {view === 'resume' && <ResumeImport key={draft}
+            {view === 'resume' && <ResumeImport key={activeDraftKey}
               hasResume={[profile.name, profile.email, profile.phone, profile.linkedin].some(value => value.trim()) ||
                 profile.details.length > 0 || profile.blocks.some(block => block.heading.trim() ||
                   block.body.trim() || block.url?.trim() || block.fields.some(field => field.value.trim()))}
@@ -604,7 +716,7 @@ function App() {
             ])}>+ Add details</button>
           </div>
 
-          <ResumeEditor key={draft} blocks={profile.blocks} styles={profile.headingStyles}
+          <ResumeEditor key={activeDraftKey} blocks={profile.blocks} styles={profile.headingStyles}
             universal={profile.formatting.universal} projectSection={profile.resumeConnections.projects}
             matchedProjects={profile.resumeCompilation?.projects}
             onChange={blocks => update('blocks', blocks)} onStyleChange={styles => update('headingStyles', styles)} />
@@ -614,9 +726,9 @@ function App() {
           <div className="draft-actions">
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
-            <PublishPortfolio key={`publish:${account ?? ''}:${draft}`} account={account} draft={draft} profile={portfolioProfile}
+            <PublishPortfolio key={`publish:${account ?? ''}:${activeDraftKey}`} account={account} draft={activeDraftKey} profile={portfolioProfile}
               sessionActive={sessionActive} assertSessionActive={assertSessionActive}
-              getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
+              getPreviewData={getPreviewData} uploadedPortrait={isNamedDocument ? undefined : portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
           </div>
           <details className="resume-design-picker">
             <summary>Portfolio templates <small>{templateLabel}</small></summary>
@@ -628,8 +740,8 @@ function App() {
               </label>)}
             </fieldset>
           </details>
-          {portfolioProfile.resumeCompilation ? <PortfolioEditor key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile} update={update}
-            photoStorage={{ store: drive, draft, portrait, onExpired: onDriveExpired, assertSessionActive }}
+          {portfolioProfile.resumeCompilation ? <PortfolioEditor key={`${activeDraftKey}:${portfolioTemplate}`} profile={portfolioProfile} update={update}
+            photoStorage={isNamedDocument ? { disabledReason: 'Google Drive photo storage is not enabled for named documents yet.' } : { store: drive, draft, portrait, onExpired: onDriveExpired, assertSessionActive }}
             selection={editorSelection} onSelect={key => setPreviewSelection({ key })} />
             : <p className="compile-message">Add your name and some resume content to start your portfolio.</p>}
         </div>
@@ -641,7 +753,7 @@ function App() {
           {view === 'resume'
             ? <ResumeFrame key={documentId} profile={profile} ready={Boolean(currentResumePdf)} onPreview={setResumePreview} />
             : portfolioProfile.resumeCompilation
-              ? <PortfolioFrame key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile}
+              ? <PortfolioFrame key={`${activeDraftKey}:${portfolioTemplate}`} profile={portfolioProfile}
                 previewUrl={previewUrl} getPreviewData={getPreviewData} selection={previewSelection}
                 uploadedPortrait={portrait?.url}
                 onSelect={key => setEditorSelection({ key })} />

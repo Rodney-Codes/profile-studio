@@ -204,22 +204,68 @@ async function createDriveStorage({ token, expiresAt }) {
       try { sessionStorage.setItem(driveSessionKey, JSON.stringify({ token, expiresAt, clientId: googleClientId })) }
       catch { /* Leave this connection in memory if tab storage is unavailable. */ }
     },
-    async listNamedDocuments() {
+    async listNamedDocuments({ includeRevisions = false } = {}) {
       const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
       if (folders.length > 1 || folders.some(folder => folder.ownedByMe !== true)) {
         throw new Error('The Folio Studio Drive folder could not be identified safely.')
       }
-      if (!folders.length) return { documents: [], unavailable: 0 }
+      if (!folders.length) return { documents: [], unavailable: 0, folder: null, revisionRecords: [] }
       const folder = folders[0].id
-      const entries = await listAll(`${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and appProperties has { key='kind' and value='folio-document' }`, documentFields)
+      const kindFilter = includeRevisions
+        ? `(appProperties has { key='kind' and value='folio-document' } or appProperties has { key='kind' and value='${revisionKind}' })`
+        : "appProperties has { key='kind' and value='folio-document' }"
+      const entries = await listAll(`${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and ${kindFilter}`, documentFields)
+      const legacyEntries = entries.filter(file => file.appProperties?.kind === 'folio-document')
       const counts = new Map()
-      for (const file of entries) {
+      for (const file of legacyEntries) {
         const id = file.appProperties?.documentId
         if (driveId(id)) counts.set(id, (counts.get(id) ?? 0) + 1)
       }
-      const documents = entries.filter(file => isNamedDocument(file, folder) && counts.get(file.appProperties.documentId) === 1)
+      const documents = legacyEntries.filter(file => isNamedDocument(file, folder) && counts.get(file.appProperties.documentId) === 1)
         .map(file => ({ fileId: file.id, documentId: file.appProperties.documentId, name: file.name, folder }))
-      return { documents, unavailable: entries.length - documents.length }
+      const revisionRecords = []
+      if (includeRevisions) {
+        for (const file of entries.filter(file => file.appProperties?.kind === revisionKind)) {
+          const props = file.appProperties
+          const parsedParents = parseAppPropertyParents(props)
+          if (!driveId(file?.id) || file.ownedByMe !== true || file.trashed !== false
+            || file.mimeType !== jsonMime || typeof file.name !== 'string' || !file.name.trim()
+            || !Array.isArray(file.parents) || !file.parents.includes(folder)
+            || !driveId(props?.documentId) || !driveId(props?.revisionId)
+            || (!parsedParents.overflow && !Array.isArray(parsedParents.parentRevisionIds))) {
+            revisionRecords.push({
+              fileId: file?.id ?? null, documentId: props?.documentId ?? null, revisionId: props?.revisionId ?? null,
+              op: props?.op ?? null, parentRevisionIds: null, malformed: true,
+            })
+            continue
+          }
+          let parentRevisionIds = parsedParents.parentRevisionIds
+          if (parsedParents.overflow) {
+            try {
+              const envelope = await (await request(`${api}/files/${encodeURIComponent(file.id)}?alt=media`)).json()
+              const validation = await validateRevisionEnvelope(envelope)
+              const metaError = validation.valid ? verifyRevisionMetadataConsistency(file, envelope) : validation.reason
+              if (metaError) {
+                revisionRecords.push({ fileId: file.id, documentId: props.documentId, revisionId: props.revisionId, op: props.op, parentRevisionIds: null, malformed: true })
+                continue
+              }
+              parentRevisionIds = envelope.parentRevisionIds
+            } catch (error) {
+              if (error.code === 'expired') throw error
+              revisionRecords.push({
+                fileId: file.id, documentId: props.documentId, revisionId: props.revisionId,
+                op: props.op, name: file.name, revisionHash: props.revisionHash, parentRevisionIds: null, unavailable: true, file,
+              })
+              continue
+            }
+          }
+          revisionRecords.push({
+            fileId: file.id, documentId: props.documentId, revisionId: props.revisionId,
+            op: props.op, name: file.name, revisionHash: props.revisionHash, parentRevisionIds, file,
+          })
+        }
+      }
+      return { documents, unavailable: legacyEntries.length - documents.length, folder, revisionRecords }
     },
     async readNamedDocument(entry) {
       const { fileId, folder, documentId } = entry
@@ -302,8 +348,17 @@ async function createDriveStorage({ token, expiresAt }) {
       }
       return { folder, records }
     },
-    async readRevisionRecord(fileMeta) {
-      if (!driveId(fileMeta?.id) || fileMeta.ownedByMe !== true || fileMeta.trashed !== false || fileMeta.mimeType !== jsonMime) {
+    async readRevisionRecord(fileMeta, expectedFolder) {
+      let folder = expectedFolder
+      if (!driveId(folder)) {
+        const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+        if (folders.length !== 1 || folders[0].ownedByMe !== true) {
+          throw new Error('The Folio Studio Drive folder could not be identified safely.')
+        }
+        folder = folders[0].id
+      }
+      if (!driveId(fileMeta?.id) || fileMeta.ownedByMe !== true || fileMeta.trashed !== false
+        || fileMeta.mimeType !== jsonMime || !Array.isArray(fileMeta.parents) || !fileMeta.parents.includes(folder)) {
         throw new Error('This revision is unavailable.')
       }
       const envelope = await (await request(`${api}/files/${encodeURIComponent(fileMeta.id)}?alt=media`)).json()
