@@ -6,11 +6,11 @@ Assessment of checkout `407b11b`. [Confirmed product requirements](product-direc
 
 Commit `df5278c` on `main` completes the consolidated named-document milestone. Independent security and correctness reviews approved it with sync revision compaction inactive. Development reported 37 passing unit tests, and the owner completed the local acceptance checklist. The capability matrix and staged roadmap below record earlier assessments. The implementation outcomes under [Independent review reconciliation](#independent-review-reconciliation-verified-against-source) record subsequent delivery.
 
-Render auto-deployed `df5278c` from `main`. The [production editor](https://profile-studio-nwz9.onrender.com/) responds over HTTPS and `/healthz` returns 204. Production functionality is pending owner smoke verification. Render deploys on commits to `main`.
+Render deploys automatically from `main`. The [production custom domain](https://folio-studio.dynv6.net/) resumed working without configuration changes. The [Render URL](https://profile-studio-nwz9.onrender.com/) remains available as a fallback.
 
 CI passed lint, unit tests and 43 browser tests on `df5278c`. The tab-closure test failed in both runs because it required an automatic handoff. The corrected test checks that the waiting tab can reopen the editor after closure without a release notification. Separate tests cover automatic handoff on page hide, sign-out and auth expiry.
 
-Custom-domain restoration, sync revision compaction activation, legacy fixed-slot retirement and Cloudflare retirement are deferred. The existing fixed-slot import copies an editable profile. Legacy saved versions, Drive portrait assets and publication associations need consideration before retiring access to the original slots.
+Sync revision compaction activation, legacy fixed-slot retirement and Cloudflare retirement are deferred. The existing fixed-slot import copies an editable profile. Legacy saved versions, Drive portrait assets and publication associations need consideration before retiring access to the original slots.
 
 ## Capability and gap matrix
 

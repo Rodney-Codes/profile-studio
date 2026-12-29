@@ -2,7 +2,7 @@
 
 This document is the **authoritative Product Single Source of Truth (SSOT)** for Folio Studio's product scope, user-facing behavior, and approved product decisions. Consult it before proposing behavioral changes or revisiting settled decisions. The [engineering plan](engineering-plan.md) records technical implementation details, engineering milestones, and technical blockers. The [competitive research](research/competitive-analysis/README.md) remains historical evidence.
 
-Folio Studio is released for personal use on its [Render URL](https://profile-studio-nwz9.onrender.com/). Obsolete portfolio-only Experience entries and overrides are discontinued without a dedicated migration.
+Folio Studio is released for personal use at its [custom domain](https://folio-studio.dynv6.net/), with the [Render URL](https://profile-studio-nwz9.onrender.com/) available as a fallback. Obsolete portfolio-only Experience entries and overrides are discontinued without a dedicated migration.
 
 ## Product and document model
 

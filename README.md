@@ -1,6 +1,6 @@
 # Folio Studio
 
-Folio Studio is an open-source editor for building a resume and portfolio from one professional profile.
+Folio Studio is an open-source editor for building a resume and portfolio from one professional profile. Open [Folio Studio](https://folio-studio.dynv6.net/) or use the [Render fallback](https://profile-studio-nwz9.onrender.com/).
 
 ## What you can do
 
