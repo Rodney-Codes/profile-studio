@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import ResumeFrame from './ResumeFrame'
 import PortfolioFrame from './PortfolioFrame'
 import { isDriveDraft, preparePortfolio } from './profileDrafts'
-import { groupRevisionDocuments } from './namedDocumentSync'
+import {
+  createNamedDocument,
+  deleteNamedDocument,
+  duplicateNamedDocument,
+  groupRevisionDocuments,
+  importFixedSlotAsNamedDocument,
+  renameNamedDocument,
+  restoreNamedDocument,
+} from './namedDocumentSync'
 import { createPendingRevisionStore } from './pendingRevisionStore'
 import { resumeDesigns } from './resumeDesigns'
 import { loadProfile, portfolioData } from './templates'
@@ -10,7 +18,19 @@ import { portfolioPreviewPath } from './studioPaths'
 
 function ignoreSelection() {}
 
-export default function NamedDocuments({ store, onExpired, onOpenDocument, sessionActive, assertSessionActive }) {
+export default function NamedDocuments({
+  store,
+  onExpired,
+  onOpenDocument,
+  onDocumentRenamed,
+  onDocumentDeleted,
+  activeDocument,
+  activeUnsynced = false,
+  checkLocalDraftState,
+  readSlotProfile,
+  sessionActive,
+  assertSessionActive,
+}) {
   const dialog = useRef(null)
   const heading = useRef(null)
   const operationId = useRef(0)
@@ -20,6 +40,12 @@ export default function NamedDocuments({ store, onExpired, onOpenDocument, sessi
   const [opened, setOpened] = useState(null)
   const [pdf, setPdf] = useState(null)
   const [preview, setPreview] = useState('resume')
+  const [newName, setNewName] = useState('')
+  const [importSlot, setImportSlot] = useState('existing')
+  const [importName, setImportName] = useState('')
+  const [renamingId, setRenamingId] = useState(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
 
   useEffect(() => {
     if (dialog.current.open) heading.current.focus()
@@ -42,6 +68,8 @@ export default function NamedDocuments({ store, onExpired, onOpenDocument, sessi
 
   function refresh() {
     setList(null)
+    setRenamingId(null)
+    setConfirmDeleteId(null)
     return run(async () => {
       const listed = await store.listNamedDocuments({ includeRevisions: true })
       const revisions = groupRevisionDocuments(listed.folder, listed.revisionRecords ?? [])
@@ -49,9 +77,121 @@ export default function NamedDocuments({ store, onExpired, onOpenDocument, sessi
         documents: listed.documents,
         unavailable: listed.unavailable,
         revisionDocs: revisions.documents,
+        deletedDocs: revisions.deletedDocuments,
         revisionFolder: revisions.folder,
       }
     }, setList)
+  }
+
+  function handleCreate(event) {
+    event.preventDefault()
+    if (!sessionActive) return
+    return run(async () => {
+      assertSessionActive()
+      const result = await createNamedDocument({ store, name: newName, assertSessionActive })
+      return result.envelope
+    }, envelope => {
+      assertSessionActive()
+      setNewName('')
+      onOpenDocument(envelope)
+      dialog.current.close()
+    })
+  }
+
+  function handleImport(event) {
+    event.preventDefault()
+    if (!sessionActive) return
+    return run(async () => {
+      assertSessionActive()
+      const localProfile = readSlotProfile?.(importSlot) ?? null
+      const result = await importFixedSlotAsNamedDocument({
+        store,
+        slot: importSlot,
+        name: importName,
+        localProfile,
+        assertSessionActive,
+      })
+      return result.envelope
+    }, envelope => {
+      assertSessionActive()
+      setImportName('')
+      onOpenDocument(envelope)
+      dialog.current.close()
+    })
+  }
+
+  function blockedReasonFor(doc) {
+    if (activeDocument?.documentId === doc.documentId) {
+      if (activeDocument.syncBlockedReason) return activeDocument.syncBlockedReason
+      if (activeUnsynced) return 'Sync or discard local edits before modifying this document.'
+    }
+    const localState = checkLocalDraftState?.(doc.documentId, doc.head?.revisionId)
+    return localState?.blocked ? localState.reason : ''
+  }
+
+  function handleRename(event, doc) {
+    event.preventDefault()
+    if (!sessionActive) return
+    const blocked = blockedReasonFor(doc)
+    if (blocked) {
+      setError(blocked)
+      return
+    }
+    return run(async () => {
+      assertSessionActive()
+      const result = await renameNamedDocument({
+        store,
+        documentId: doc.documentId,
+        newName: renameValue,
+        baseRevisionId: doc.head?.revisionId,
+        assertSessionActive,
+      })
+      return result.envelope
+    }, envelope => {
+      setRenamingId(null)
+      setRenameValue('')
+      onDocumentRenamed?.(envelope)
+      void refresh()
+    })
+  }
+
+  function handleDuplicate(doc) {
+    if (!sessionActive) return
+    return run(async () => {
+      assertSessionActive()
+      await duplicateNamedDocument({ store, sourceDocumentId: doc.documentId, assertSessionActive })
+    }, () => { void refresh() })
+  }
+
+  function handleDelete(doc) {
+    if (!sessionActive) return
+    const blocked = blockedReasonFor(doc)
+    if (blocked) {
+      setError(blocked)
+      return
+    }
+    return run(async () => {
+      assertSessionActive()
+      await deleteNamedDocument({
+        store,
+        documentId: doc.documentId,
+        baseRevisionId: doc.head?.revisionId,
+        assertSessionActive,
+      })
+      return doc.documentId
+    }, deletedId => {
+      setConfirmDeleteId(null)
+      onDocumentDeleted?.(deletedId)
+      void refresh()
+    })
+  }
+
+  function handleRestore(doc) {
+    if (!sessionActive) return
+    return run(async () => {
+      assertSessionActive()
+      await restoreNamedDocument({ store, documentId: doc.documentId, assertSessionActive })
+    }, () => { void refresh() })
   }
 
   function openRevision(doc) {
@@ -125,47 +265,125 @@ export default function NamedDocuments({ store, onExpired, onOpenDocument, sessi
     }}>Named resumes</button>
     <dialog ref={dialog} className="publish-dialog named-documents" aria-labelledby="named-resumes-heading"
       onClose={() => { operationId.current++; setOpened(null); setPdf(null); setList(null); setBusy(false) }}>
-      <h2 id="named-resumes-heading" ref={heading} tabIndex={-1}>{opened?.name ?? 'Named resumes'}</h2>
-      <p>Named resumes can be opened for preview. Your current draft stays open.</p>
-      {busy && <p role="status">Checking Google Drive…</p>}
-      {error && <p role="alert">{error}</p>}
-      {opened ? <>
-        {opened.unavailablePortfolio && <p role="status">This portfolio uses an unavailable template or format.</p>}
-        {opened.site && <button type="button" className="text-button" onClick={() =>
-          setPreview(preview === 'resume' ? 'portfolio' : 'resume')}>
-          {preview === 'resume' ? 'Show portfolio' : 'Show resume'}
-        </button>}
-        {preview === 'resume' ? <ResumeFrame profile={opened.profile} ready={Boolean(pdf)} onPreview={setPdf} />
-          : <PortfolioFrame profile={opened.profile} previewUrl={portfolioPreviewPath} getPreviewData={() => opened.site} onSelect={ignoreSelection} />}
-      </> : list && <>
-        {!list.documents.length && !list.revisionDocs?.length && !list.unavailable && <p>No named resumes found.</p>}
-        {list.unavailable > 0 && <p role="status">Some saved records could not be listed safely.</p>}
-        {list.revisionDocs?.length > 0 && <ul>{list.revisionDocs.map(doc => <li key={doc.documentId}>
-          {doc.graph.status === 'clean' && onOpenDocument && sessionActive ? (
-            <button type="button" className="text-button" disabled={busy} onClick={() => openRevision(doc)}>
-              {doc.name}
-            </button>
-          ) : (
-            <span>{doc.name} · <small>{doc.graph.status === 'fork' || doc.graph.status === 'tombstone-conflict'
-              ? 'Sync conflict' : doc.graph.status === 'incomplete' ? 'Incomplete history' : 'Unavailable'}</small></span>
-          )}
-          {list.revisionDocs.some(other => other !== doc && other.name === doc.name) &&
-            <small> · {doc.documentId}</small>}
-        </li>)}</ul>}
-        <ul>{list.documents.map(entry => <li key={entry.fileId}>
-          <button type="button" className="text-button" disabled={busy} onClick={() => open(entry)}
-            aria-describedby={`named-resume-${entry.fileId}`}>
-            {entry.name}
-          </button>
-          {list.documents.some(other => other !== entry && other.name === entry.name) &&
-            <small id={`named-resume-${entry.fileId}`}> · {entry.documentId}</small>}
-        </li>)}</ul>
-      </>}
-      <div className="publish-actions">
-        {opened ? <button className="text-button" type="button" onClick={() => setOpened(null)}>Back to named resumes</button>
-          : <button type="button" className="text-button" disabled={busy} onClick={refresh}>Refresh list</button>}
-        <button type="button" className="text-button" onClick={() => dialog.current.close()}>Close</button>
+      <header className="named-documents-header">
+        <h2 id="named-resumes-heading" ref={heading} tabIndex={-1}>{opened?.name ?? 'Named resumes'}</h2>
+        {!opened && <p>Create, open, rename, duplicate, or import named resumes. Your active draft autosaves locally.</p>}
+        {busy && <p className="named-documents-status" role="status">Checking Google Drive…</p>}
+        {error && <p className="named-documents-error" role="alert">{error}</p>}
+      </header>
+      <div className="named-documents-body">
+        {opened ? <>
+          {opened.unavailablePortfolio && <p role="status">This portfolio uses an unavailable template or format.</p>}
+          {opened.site && <button type="button" className="text-button" onClick={() =>
+            setPreview(preview === 'resume' ? 'portfolio' : 'resume')}>
+            {preview === 'resume' ? 'Show portfolio' : 'Show resume'}
+          </button>}
+          {preview === 'resume' ? <ResumeFrame profile={opened.profile} ready={Boolean(pdf)} onPreview={setPdf} />
+            : <PortfolioFrame profile={opened.profile} previewUrl={portfolioPreviewPath} getPreviewData={() => opened.site} onSelect={ignoreSelection} />}
+        </> : list && <>
+          {sessionActive && onOpenDocument && <>
+            <section className="named-documents-section" aria-labelledby="named-create-heading">
+              <h3 id="named-create-heading">Create</h3>
+              <form className="named-documents-inline-form" onSubmit={handleCreate}>
+                <label className="field">
+                  <span>Resume name</span>
+                  <input aria-label="New named resume" placeholder="New resume name" value={newName}
+                    disabled={busy} onChange={event => setNewName(event.target.value)} />
+                </label>
+                <button type="submit" className="editor-action" disabled={busy || !newName.trim()}>Create</button>
+              </form>
+            </section>
+            <section className="named-documents-section" aria-labelledby="named-import-heading">
+              <h3 id="named-import-heading">Import</h3>
+              <form className="named-documents-import-form" onSubmit={handleImport}>
+                <label className="field">
+                  <span>Source draft</span>
+                  <select aria-label="Import source draft" value={importSlot} disabled={busy} onChange={event => setImportSlot(event.target.value)}>
+                    <option value="existing">Existing draft</option>
+                    <option value="blank">Start from scratch</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Imported name</span>
+                  <input aria-label="Imported resume name" placeholder="Imported resume name" value={importName}
+                    disabled={busy} onChange={event => setImportName(event.target.value)} />
+                </label>
+                <button type="submit" className="editor-action editor-action-secondary" disabled={busy || !importName.trim()}>Import</button>
+              </form>
+            </section>
+          </>}
+          <section className="named-documents-section" aria-labelledby="named-your-resumes-heading">
+            <h3 id="named-your-resumes-heading">Your resumes</h3>
+            {!list.documents.length && !list.revisionDocs?.length && !list.unavailable && <p className="named-documents-empty">No named resumes found.</p>}
+            {list.unavailable > 0 && <p className="named-documents-status" role="status">Some saved records could not be listed safely.</p>}
+            {list.revisionDocs?.length > 0 && <ul className="named-documents-list">{list.revisionDocs.map(doc => <li className="named-documents-row" key={doc.documentId}>
+              {renamingId === doc.documentId ? (
+                <form className="named-documents-rename-form" onSubmit={event => handleRename(event, doc)}>
+                  <label className="field">
+                    <span>New name</span>
+                    <input aria-label="Rename resume" value={renameValue} disabled={busy} onChange={event => setRenameValue(event.target.value)} />
+                  </label>
+                  <div className="named-documents-row-actions">
+                    <button type="submit" className="editor-action" disabled={busy || !renameValue.trim()}>Save name</button>
+                    <button type="button" className="editor-action editor-action-secondary" disabled={busy} onClick={() => setRenamingId(null)}>Cancel</button>
+                  </div>
+                </form>
+              ) : <>
+                <div className="named-documents-title">
+                  {doc.graph.status === 'clean' && onOpenDocument && sessionActive ? (
+                    <button type="button" className="text-button named-documents-open" disabled={busy} onClick={() => openRevision(doc)}>
+                      {doc.name}
+                    </button>
+                  ) : (
+                    <span className="named-documents-unavailable">{doc.name} · <small>{doc.graph.status === 'fork' || doc.graph.status === 'tombstone-conflict'
+                      ? 'Sync conflict' : doc.graph.status === 'incomplete' ? 'Incomplete history' : 'Unavailable'}</small></span>
+                  )}
+                  {list.revisionDocs.some(other => other !== doc && other.name === doc.name) &&
+                    <small className="named-documents-id">{doc.documentId}</small>}
+                </div>
+                {doc.graph.status === 'clean' && sessionActive && <div className="named-documents-row-actions">
+                  {confirmDeleteId === doc.documentId ? <>
+                    <small className="named-documents-note">Hosted sites remain intact.</small>
+                    <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => handleDelete(doc)}>Confirm delete</button>
+                    <button type="button" className="text-button" disabled={busy} onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                  </> : <>
+                    <button type="button" className="text-button" disabled={busy} onClick={() => { setRenamingId(doc.documentId); setRenameValue(doc.name); setConfirmDeleteId(null) }}>Rename</button>
+                    <button type="button" className="text-button" disabled={busy} onClick={() => handleDuplicate(doc)}>Duplicate</button>
+                    <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => { setConfirmDeleteId(doc.documentId); setRenamingId(null) }}>Delete</button>
+                  </>}
+                </div>}
+              </>}
+            </li>)}</ul>}
+            {list.documents.length > 0 && <ul className="named-documents-list">{list.documents.map(entry => <li className="named-documents-row" key={entry.fileId}>
+              <div className="named-documents-title">
+                <button type="button" className="text-button named-documents-open" disabled={busy} onClick={() => open(entry)}
+                  aria-describedby={`named-resume-${entry.fileId}`}>
+                  {entry.name}
+                </button>
+                <small className="named-documents-note">Read-only preview</small>
+                {list.documents.some(other => other !== entry && other.name === entry.name) &&
+                  <small className="named-documents-id" id={`named-resume-${entry.fileId}`}>{entry.documentId}</small>}
+              </div>
+            </li>)}</ul>}
+          </section>
+          {list.deletedDocs?.length > 0 && <section className="named-documents-section">
+            <details className="named-documents-deleted">
+              <summary>Deleted resumes ({list.deletedDocs.length})</summary>
+              <ul className="named-documents-list">{list.deletedDocs.map(doc => <li className="named-documents-row" key={doc.documentId}>
+                <span className="named-documents-title">{doc.name}</span>
+                {sessionActive && <div className="named-documents-row-actions">
+                  <button type="button" className="text-button" disabled={busy} onClick={() => handleRestore(doc)}>Restore</button>
+                </div>}
+              </li>)}</ul>
+            </details>
+          </section>}
+        </>}
       </div>
+      <footer className="publish-actions named-documents-footer">
+        {opened ? <button className="editor-action editor-action-secondary" type="button" onClick={() => setOpened(null)}>Back to named resumes</button>
+          : <button type="button" className="editor-action editor-action-secondary" disabled={busy} onClick={refresh}>Refresh list</button>}
+        <button type="button" className="text-button" onClick={() => dialog.current.close()}>Close</button>
+      </footer>
     </dialog>
   </>
 }

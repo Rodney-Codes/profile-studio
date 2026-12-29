@@ -12,7 +12,18 @@ test('Stage 3C.2C: discoverRevisionDocuments and syncNamedDocument enforce clean
   })
   t.after(() => server.close())
   const { connectDrive } = await server.ssrLoadModule('/src/driveStorage.js')
-  const { discoverRevisionDocuments, revisionEnvelopeToProfile, syncNamedDocument } = await server.ssrLoadModule('/src/namedDocumentSync.js')
+  const {
+    checkLocalNamedDraftState,
+    createNamedDocument,
+    deleteNamedDocument,
+    discoverRevisionDocuments,
+    duplicateNamedDocument,
+    importFixedSlotAsNamedDocument,
+    renameNamedDocument,
+    restoreNamedDocument,
+    revisionEnvelopeToProfile,
+    syncNamedDocument,
+  } = await server.ssrLoadModule('/src/namedDocumentSync.js')
 
   const docId = '11111111-1111-4111-8111-111111111111'
   const rev1 = await createRevisionEnvelope({
@@ -43,7 +54,14 @@ test('Stage 3C.2C: discoverRevisionDocuments and syncNamedDocument enforce clean
     if (url.pathname === '/drive/v3/files' && (!init.method || init.method === 'GET')) {
       const q = url.searchParams.get('q') ?? ''
       if (q.includes("value='folder'")) return Response.json({ files: [{ id: 'folder-1', ownedByMe: true }] })
-      return Response.json({ incompleteSearch: false, files: [...driveFiles.values()] })
+      if (q.includes("value='resume-portfolio-existing'")) {
+        const slot = driveFiles.get('slot-existing')
+        return Response.json({ files: slot ? [slot] : [] })
+      }
+      const docMatch = /key='documentId' and value='([^']+)'/.exec(q)
+      const list = [...driveFiles.values()].filter(f => f.appProperties?.kind === 'folio-document-revision'
+        && (!docMatch || f.appProperties?.documentId === docMatch[1]))
+      return Response.json({ incompleteSearch: false, files: list })
     }
     if (url.pathname === '/drive/v3/files/generateIds') return Response.json({ ids: [`file-rev-${++seq}`] })
     if (url.pathname.startsWith('/upload/drive/v3/files') && init.method === 'POST') {
@@ -117,4 +135,133 @@ test('Stage 3C.2C: discoverRevisionDocuments and syncNamedDocument enforce clean
   })
   assert.equal(stale.status, 'conflict')
   assert.equal(driveFiles.size, 2)
+
+  // Lifecycle operations: create, rename, duplicate, delete (tombstone), restore, and fixed-slot import.
+  const created = await createNamedDocument({ store, name: 'Brand New', pendingStore, assertSessionActive: allow })
+  assert.equal(created.envelope.op, 'save')
+  assert.equal(created.envelope.portfolio, null)
+
+  const renamed = await renameNamedDocument({
+    store,
+    documentId: created.envelope.documentId,
+    newName: 'Renamed Resume',
+    baseRevisionId: created.envelope.revisionId,
+    pendingStore,
+    assertSessionActive: allow,
+  })
+  assert.equal(renamed.envelope.op, 'rename')
+  assert.equal(renamed.envelope.name, 'Renamed Resume')
+  assert.deepEqual(renamed.envelope.parentRevisionIds, [created.envelope.revisionId])
+
+  const duplicated = await duplicateNamedDocument({
+    store,
+    sourceDocumentId: created.envelope.documentId,
+    newName: 'Copy Resume',
+    pendingStore,
+    assertSessionActive: allow,
+  })
+  assert.notEqual(duplicated.envelope.documentId, created.envelope.documentId)
+  assert.equal(duplicated.envelope.name, 'Copy Resume')
+
+  const deleted = await deleteNamedDocument({
+    store,
+    documentId: created.envelope.documentId,
+    baseRevisionId: renamed.envelope.revisionId,
+    pendingStore,
+    assertSessionActive: allow,
+  })
+  assert.equal(deleted.envelope.op, 'tombstone')
+  const afterDelete = await discoverRevisionDocuments(store)
+  assert.equal(afterDelete.deletedDocuments.some(d => d.documentId === created.envelope.documentId), true)
+
+  const restored = await restoreNamedDocument({
+    store,
+    documentId: created.envelope.documentId,
+    pendingStore,
+    assertSessionActive: allow,
+  })
+  assert.equal(restored.envelope.op, 'save')
+  assert.equal(restored.envelope.name, 'Renamed Resume')
+  assert.deepEqual(restored.envelope.parentRevisionIds, [deleted.envelope.revisionId])
+
+  // Fixed-slot import preserves original fixed-slot Drive record.
+  const fixedSlotPayload = JSON.stringify({
+    schema: 1,
+    profile: { name: 'Fixed Slot User', blocks: [], portfolioHero: { photo: { source: 'drive', upload: { id: 'p1', version: '1' } } } },
+  })
+  driveFiles.set('slot-existing', {
+    id: 'slot-existing', version: '5', modifiedTime: '2026-01-01T00:00:00Z',
+    appProperties: { folio: 'resume-portfolio-existing' }, payload: fixedSlotPayload,
+  })
+  const imported = await importFixedSlotAsNamedDocument({
+    store,
+    slot: 'existing',
+    name: 'Imported Fixed',
+    pendingStore,
+    assertSessionActive: allow,
+  })
+  assert.equal(imported.envelope.resume.content.name, 'Fixed Slot User')
+  assert.equal(imported.envelope.portfolio.content.portfolioHero.photo.source, 'none')
+  assert.equal(imported.envelope.portfolio.content.portfolioHero.photo.upload, undefined)
+  assert.equal(driveFiles.get('slot-existing').payload, fixedSlotPayload)
+
+  // M2: Stale upload/driveCutout stripped even when photo.source is 'url' or 'none', preserving URL photo.
+  const urlPhotoPayload = JSON.stringify({
+    schema: 1,
+    profile: {
+      name: 'URL Photo User',
+      blocks: [],
+      portfolioHero: {
+        photo: {
+          source: 'url',
+          url: 'https://images.example.test/avatar.png',
+          upload: { id: 'stale-up', version: '2' },
+          driveCutout: { id: 'stale-cut', version: '3' },
+        },
+      },
+    },
+  })
+  driveFiles.set('slot-url', {
+    id: 'slot-url', version: '1', modifiedTime: '2026-01-01T00:00:00Z',
+    appProperties: { folio: 'resume-portfolio-blank' }, payload: urlPhotoPayload,
+  })
+  const origFetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const q = new URL(input).searchParams.get('q') ?? ''
+    if (q.includes('resume-portfolio-blank')) {
+      return Response.json({ files: [driveFiles.get('slot-url')] })
+    }
+    return origFetch(input, init)
+  })
+  const importedUrl = await importFixedSlotAsNamedDocument({
+    store,
+    slot: 'blank',
+    name: 'Imported URL Photo',
+    pendingStore,
+    assertSessionActive: allow,
+  })
+  const copiedPhoto = importedUrl.envelope.portfolio.content.portfolioHero.photo
+  assert.equal(copiedPhoto.source, 'url')
+  assert.equal(copiedPhoto.url, 'https://images.example.test/avatar.png')
+  assert.equal(copiedPhoto.upload, undefined)
+  assert.equal(copiedPhoto.driveCutout, undefined)
+  assert.equal(driveFiles.get('slot-url').payload, urlPhotoPayload)
+
+  // M1: checkLocalNamedDraftState protects unsynced, missing-anchor, corrupted-anchor, and stale-revision local drafts.
+  const localMap = new Map()
+  const localStore = {
+    getItem: k => (localMap.has(k) ? localMap.get(k) : null),
+    setItem: (k, v) => localMap.set(k, v),
+  }
+  assert.equal(checkLocalNamedDraftState(docId, 'acct-1', rev1.revisionId, localStore).blocked, false)
+  localStore.setItem(`folio-draft:google:acct-1:doc:${docId}`, '{"name":"Unsynced"}')
+  assert.equal(checkLocalNamedDraftState(docId, 'acct-1', rev1.revisionId, localStore).blocked, true) // missing anchor
+  localStore.setItem(`folio-sync:acct-1:doc:${docId}`, '{bad-json')
+  assert.equal(checkLocalNamedDraftState(docId, 'acct-1', rev1.revisionId, localStore).blocked, true) // corrupted anchor
+  localStore.setItem(`folio-sync:acct-1:doc:${docId}`, JSON.stringify({ revisionId: 'old-rev', hash: '{"name":"Unsynced"}' }))
+  assert.equal(checkLocalNamedDraftState(docId, 'acct-1', rev1.revisionId, localStore).blocked, true) // older revision
+  localStore.setItem(`folio-sync:acct-1:doc:${docId}`, JSON.stringify({ revisionId: rev1.revisionId, hash: '{"name":"Synced"}' }))
+  assert.equal(checkLocalNamedDraftState(docId, 'acct-1', rev1.revisionId, localStore).blocked, true) // unsynced edits
+  localStore.setItem(`folio-sync:acct-1:doc:${docId}`, JSON.stringify({ revisionId: rev1.revisionId, hash: '{"name":"Unsynced"}' }))
+  assert.equal(checkLocalNamedDraftState(docId, 'acct-1', rev1.revisionId, localStore).blocked, false) // clean match
 })

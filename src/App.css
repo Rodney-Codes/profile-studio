@@ -11,8 +11,42 @@
 .publish-dialog p { font-size: 12px; line-height: 1.5; }
 .publish-dialog form { display: grid; gap: 12px; }
 .publish-dialog form p { margin: 0; }
-.named-documents { width: min(780px, calc(100vw - 32px)); }
+.named-documents { width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.named-documents[open] { display: flex; flex-direction: column; overflow: hidden; }
+.named-documents-header { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid #e2e8e4; }
+.named-documents-header p { margin: 0; color: #52645d; }
+.named-documents-error { color: #8b2d25; font-weight: 600; }
+.named-documents-status { color: #40534d; }
+.named-documents-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 16px; align-content: start; padding: 14px 2px; }
+.named-documents-section { display: grid; gap: 10px; }
+.named-documents-section + .named-documents-section { padding-top: 14px; border-top: 1px solid #e9eeeb; }
+.named-documents-section h3 { margin: 0; font: 600 14px 'Playfair Display', serif; color: #30413d; }
+.named-documents .named-documents-inline-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.named-documents .named-documents-import-form { display: grid; grid-template-columns: minmax(140px, 0.7fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.named-documents .named-documents-rename-form { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.named-documents :is(.named-documents-inline-form, .named-documents-import-form, .named-documents-rename-form) .field { min-width: 0; }
+.named-documents :is(.named-documents-inline-form, .named-documents-import-form, .named-documents-rename-form) :is(input, select) { min-height: 36px; padding: 8px 10px; box-sizing: border-box; }
+.named-documents :is(.named-documents-inline-form, .named-documents-import-form, .named-documents-rename-form) .editor-action { min-height: 36px; white-space: nowrap; }
+.named-documents-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.named-documents-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 1px solid #e2e8e4; border-radius: 7px; background: #fcfdfb; }
+.named-documents-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; font-size: 13px; font-weight: 600; color: #253633; }
+.named-documents .named-documents-open { padding: 4px 0; font-size: 13px; font-weight: 600; text-align: left; }
+.named-documents .named-documents-open:hover:not(:disabled) { text-decoration: underline; }
+.named-documents-unavailable { color: #52645d; font-size: 13px; }
+.named-documents-id, .named-documents-note { color: #52645d; font-size: 11px; font-weight: 400; }
+.named-documents-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.named-documents .named-documents-danger { color: #8b2d25; }
+.named-documents-empty { margin: 0; color: #52645d; }
+.named-documents-deleted summary { cursor: pointer; font: 600 13px 'Playfair Display', serif; color: #40534d; }
+.named-documents-deleted[open] summary { margin-bottom: 10px; }
+.named-documents-footer { padding-top: 12px; border-top: 1px solid #e2e8e4; justify-content: space-between; }
 .named-documents .template-frame { height: min(65vh, 640px); width: 100%; }
+@media (max-width: 600px) {
+  .named-documents .named-documents-inline-form,
+  .named-documents .named-documents-import-form,
+  .named-documents .named-documents-rename-form { grid-template-columns: 1fr; }
+  .named-documents :is(.named-documents-inline-form, .named-documents-import-form) .editor-action { justify-self: start; }
+}
 .resume-import-dialog { width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; scroll-padding-top: 118px; }
 .resume-import-toolbar { position: sticky; top: 0; z-index: 1; display: grid; gap: 6px; margin-top: 12px; padding: 10px 0; background: #fff; border-bottom: 1px solid #e2e8e4; }
 .resume-import-toolbar p { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; }

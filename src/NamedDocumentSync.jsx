@@ -17,7 +17,8 @@ export default function NamedDocumentSync({
     text: document.syncedProfileText,
   })
   const profileText = JSON.stringify(profile)
-  const isSynced = syncedState.revisionId === document.revisionId && syncedState.text === profileText
+  const lastSyncedText = syncedState.revisionId === document.revisionId ? syncedState.text : document.syncedProfileText
+  const isSynced = lastSyncedText === profileText
 
   async function syncNow() {
     if (!store || !sessionActive || busy || document.syncBlockedReason) return

@@ -8,7 +8,7 @@ import PublishPortfolio from './PublishPortfolio'
 import DrivePanel from './DrivePanel'
 import NamedDocumentSync from './NamedDocumentSync.jsx'
 import NamedDocuments from './NamedDocuments'
-import { revisionEnvelopeToProfile } from './namedDocumentSync'
+import { checkLocalNamedDraftState, revisionEnvelopeToProfile } from './namedDocumentSync'
 import DataPortfolioEditor from './DataPortfolioEditor'
 import ResumeEditor from './ResumeEditor'
 import ResumeImport from './ResumeImport.jsx'
@@ -504,19 +504,51 @@ function App() {
   }
 
   function handleNamedDocumentSynced(envelope, syncedText) {
-    if (!activeDocument || activeDocument.documentId !== envelope.documentId) return
     const docKey = `doc:${envelope.documentId}`
+    const anchorKey = `folio-sync:${account}:${docKey}`
     try {
-      localStorage.setItem(`folio-sync:${account}:${docKey}`, JSON.stringify({
-        revisionId: envelope.revisionId,
-        revisionHash: envelope.revisionHash,
-        hash: syncedText,
-        syncedText,
-      }))
+      const localRaw = localStorage.getItem(draftStorageKey(docKey, account))
+      if (localRaw !== null && syncedText !== undefined) {
+        localStorage.setItem(anchorKey, JSON.stringify({
+          revisionId: envelope.revisionId,
+          revisionHash: envelope.revisionHash,
+          hash: syncedText,
+          syncedText,
+        }))
+      } else if (localRaw !== null) {
+        const anchor = JSON.parse(localStorage.getItem(anchorKey) || 'null')
+        if (anchor && localRaw === anchor.hash) {
+          localStorage.setItem(anchorKey, JSON.stringify({
+            ...anchor,
+            revisionId: envelope.revisionId,
+            revisionHash: envelope.revisionHash,
+          }))
+        }
+      }
     } catch { /* Non-fatal if anchor update fails. */ }
+    if (!activeDocument || activeDocument.documentId !== envelope.documentId) return
     setActiveDocument(current => current && current.documentId === envelope.documentId
-      ? { ...current, name: envelope.name, revisionId: envelope.revisionId, revisionHash: envelope.revisionHash, syncedProfileText: syncedText }
+      ? { ...current, name: envelope.name, revisionId: envelope.revisionId, revisionHash: envelope.revisionHash, syncedProfileText: syncedText ?? current.syncedProfileText }
       : current)
+  }
+
+  function handleNamedDocumentDeleted(deletedId) {
+    if (activeDocument?.documentId !== deletedId) return
+    setActiveDocument(null)
+    setProfile(loadDraft(draft, account))
+    setDocumentId(crypto.randomUUID())
+    setEditorSelection(null)
+    setPreviewSelection(null)
+  }
+
+  function readSlotProfileForImport(slot) {
+    if (!account) return null
+    try {
+      const saved = JSON.parse(localStorage.getItem(draftStorageKey(slot, account)) || 'null')
+      return saved ? loadProfile({ ...saved, blankDraft: false }) : null
+    } catch {
+      return null
+    }
   }
 
   function changeDraft(next) {
@@ -636,7 +668,14 @@ function App() {
 
         <div className="draft-actions">
           <NamedDocuments key={account} store={drive} onExpired={onDriveExpired}
-            onOpenDocument={openNamedDocument} sessionActive={sessionActive} assertSessionActive={assertSessionActive} />
+            onOpenDocument={openNamedDocument}
+            onDocumentRenamed={envelope => handleNamedDocumentSynced(envelope, activeDocument?.documentId === envelope.documentId ? JSON.stringify(profile) : undefined)}
+            onDocumentDeleted={handleNamedDocumentDeleted}
+            activeDocument={activeDocument}
+            activeUnsynced={Boolean(activeDocument && JSON.stringify(profile) !== activeDocument.syncedProfileText)}
+            checkLocalDraftState={(docId, remoteRevId) => checkLocalNamedDraftState(docId, account, remoteRevId)}
+            readSlotProfile={readSlotProfileForImport}
+            sessionActive={sessionActive} assertSessionActive={assertSessionActive} />
           {activeDocument ? (
             <NamedDocumentSync key={`${activeDocument.documentId}:${account}`} store={drive} document={activeDocument}
               profile={profile} sessionActive={sessionActive} assertSessionActive={assertSessionActive}

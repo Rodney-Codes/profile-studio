@@ -225,3 +225,123 @@ test('Stage 3C.2C: opens a schema 2 named document, preserves local autosave, ma
   await expect(page.getByText(/Sync paused\./)).toBeVisible()
   expect(createdUploads).toHaveLength(1)
 })
+
+test('named-document management: create, import fixed-slot, rename, duplicate, delete and restore', async ({ page, context, drive }) => {
+  const fixedProfile = { ...exampleProfile, name: 'Fixed Slot Original' }
+  drive.seed('resume-portfolio-existing', { schema: 1, profile: fixedProfile })
+
+  const revFiles = new Map()
+  let seq = 1
+  await context.route('https://www.googleapis.com/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const q = url.searchParams.get('q') ?? ''
+    if (url.pathname === '/drive/v3/files' && request.method() === 'GET' && q.includes("value='folder'")) {
+      return route.fulfill({ json: { files: [{ id: 'folder', ownedByMe: true }] } })
+    }
+    if (url.pathname === '/drive/v3/files' && request.method() === 'GET' && q.includes('folio-document')) {
+      const docMatch = /key='documentId' and value='([^']+)'/.exec(q)
+      const files = [...revFiles.values()].filter(f => !docMatch || f.appProperties?.documentId === docMatch[1])
+      return route.fulfill({ json: { incompleteSearch: false, files } })
+    }
+    if (url.pathname === '/drive/v3/files/generateIds') {
+      return route.fulfill({ json: { ids: [`mgmt-rev-${++seq}`] } })
+    }
+    if (url.pathname.startsWith('/upload/drive/v3/files') && request.method() === 'POST') {
+      const bodyText = request.postDataBuffer().toString('utf8')
+      const parts = bodyText.split(/--folio-[^\r\n]+/)
+      const meta = JSON.parse(parts[1].slice(parts[1].indexOf('\r\n\r\n') + 4).trim())
+      const payload = parts[2].slice(parts[2].indexOf('\r\n\r\n') + 4).trim()
+      if (meta.appProperties?.kind === 'folio-document-revision') {
+        const rec = { id: meta.id, name: meta.name, mimeType: 'application/json', parents: meta.parents, ownedByMe: true, trashed: false, appProperties: meta.appProperties, payload }
+        revFiles.set(meta.id, rec)
+        return route.fulfill({ json: rec })
+      }
+    }
+    if (url.pathname.startsWith('/drive/v3/files/') && request.method() === 'GET') {
+      const id = url.pathname.split('/').at(-1)
+      const rec = revFiles.get(id)
+      if (rec) {
+        if (url.searchParams.get('alt') === 'media') {
+          return route.fulfill({ contentType: 'application/json', body: rec.payload })
+        }
+        return route.fulfill({ json: rec })
+      }
+    }
+    return route.fallback()
+  })
+
+  await signIn(page)
+  const dialog = page.getByRole('dialog', { name: 'Named resumes' })
+
+  // 1. Create new named resume.
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await dialog.getByLabel('New named resume').fill('Created Resume')
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Resume editor — Created Resume' })).toBeVisible()
+
+  // 2. Import fixed-slot existing draft without modifying original.
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await dialog.getByLabel('Import source draft').selectOption('existing')
+  await dialog.getByLabel('Imported resume name').fill('Imported Existing')
+  await dialog.getByRole('button', { name: 'Import' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Resume editor — Imported Existing' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('Fixed Slot Original')
+  expect(drive.data('resume-portfolio-existing').profile.name).toBe('Fixed Slot Original')
+
+  // 3. Rename, Duplicate, Delete (tombstone), and Restore.
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  const createdItem = dialog.locator('li', { hasText: 'Created Resume' })
+  await createdItem.getByRole('button', { name: 'Rename' }).click()
+  await dialog.getByLabel('Rename resume').fill('Renamed Resume')
+  await dialog.getByRole('button', { name: 'Save name' }).click()
+  await expect(dialog.getByRole('button', { name: 'Renamed Resume' })).toBeVisible()
+
+  const renamedItem = page.locator('li').filter({ has: page.getByRole('button', { name: 'Renamed Resume', exact: true }) })
+  await renamedItem.getByRole('button', { name: 'Duplicate' }).click()
+  await expect(dialog.getByRole('button', { name: 'Renamed Resume (Copy)' })).toBeVisible()
+
+  await renamedItem.getByRole('button', { name: 'Delete' }).click()
+  await dialog.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(dialog.getByRole('button', { name: 'Renamed Resume', exact: true })).toHaveCount(0)
+
+  await dialog.locator('summary', { hasText: 'Deleted resumes (1)' }).click()
+  await dialog.getByRole('button', { name: 'Restore' }).click()
+  await expect(dialog.getByRole('button', { name: 'Renamed Resume', exact: true })).toBeVisible()
+
+  // M1: Background document with unsynced local edits blocks rename and delete while another document is open.
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith('folio-draft:google:test-account:doc:')) {
+        localStorage.setItem(k, JSON.stringify({ name: 'Unsynced Background Edit', blocks: [] }))
+      }
+    }
+  })
+  const bgItem = page.locator('li').filter({ has: page.getByRole('button', { name: 'Renamed Resume', exact: true }) })
+  await bgItem.getByRole('button', { name: 'Rename', exact: true }).click()
+  await dialog.getByLabel('Rename resume').fill('Should Not Rename')
+  await dialog.getByRole('button', { name: 'Save name' }).click()
+  await expect(dialog.getByRole('alert')).toContainText(/unsynced local edits/i)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await bgItem.getByRole('button', { name: 'Delete' }).click()
+  await dialog.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(dialog.getByRole('alert')).toContainText(/unsynced local edits/i)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  // M1: Active sync-blocked document blocks rename and delete.
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith('folio-sync:test-account:doc:')) localStorage.removeItem(k)
+    }
+  })
+  await dialog.getByRole('button', { name: 'Renamed Resume', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText(/Sync paused\./)).toBeVisible()
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await bgItem.getByRole('button', { name: 'Rename', exact: true }).click()
+  await dialog.getByLabel('Rename resume').fill('Blocked Rename')
+  await dialog.getByRole('button', { name: 'Save name' }).click()
+  await expect(dialog.getByRole('alert')).toContainText(/Syncing is paused|unsynced/i)
+})
