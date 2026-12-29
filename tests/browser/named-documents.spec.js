@@ -345,3 +345,162 @@ test('named-document management: create, import fixed-slot, rename, duplicate, d
   await dialog.getByRole('button', { name: 'Save name' }).click()
   await expect(dialog.getByRole('alert')).toContainText(/Syncing is paused|unsynced/i)
 })
+
+test('named-document version history: save, duplicate check, restore confirmation, rename/delete retention, and duplicate/import isolation', async ({ page, drive }) => {
+  const { buildRevisionAppProperties, createRevisionEnvelope } = await import('../../src/revisionGraph.js')
+  const fixedProfile = { ...exampleProfile, name: 'Fixed Slot Name' }
+  drive.seed('resume-portfolio-existing', { schema: 1, profile: fixedProfile })
+
+  const docId = 'aaaa1111-1111-4111-8111-111111111111'
+  const rev1 = await createRevisionEnvelope({
+    documentId: docId,
+    revisionId: 'bbbb2222-2222-4222-8222-222222222222',
+    parentRevisionIds: [],
+    op: 'save',
+    name: 'Versioned Resume',
+    resume: {
+      templateId: 'blocks',
+      appearanceId: 'modern',
+      content: {
+        name: 'V1 Name',
+        blocks: fixedProfile.blocks,
+      },
+    },
+    portfolio: null,
+  })
+
+  const driveFiles = new Map([
+    ['rev-1', {
+      id: 'rev-1',
+      name: rev1.name,
+      mimeType: 'application/json',
+      parents: ['folder'],
+      ownedByMe: true,
+      trashed: false,
+      appProperties: buildRevisionAppProperties(rev1),
+      payload: JSON.stringify(rev1),
+    }],
+  ])
+  let nextId = 1
+
+  await page.route('https://www.googleapis.com/**', async route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const q = url.searchParams.get('q') || ''
+    if (url.pathname === '/drive/v3/files' && q.includes("value='folder'")) {
+      return route.fulfill({ json: { incompleteSearch: false, files: [{ id: 'folder', ownedByMe: true }] } })
+    }
+    if (url.pathname === '/drive/v3/files' && q.includes('folio-resume-version')) {
+      const docMatch = q.match(/key='documentId' and value='([^']+)'/)
+      const files = [...driveFiles.values()].filter(f => f.appProperties?.kind === 'folio-resume-version'
+        && (!docMatch || f.appProperties?.documentId === docMatch[1]))
+      return route.fulfill({ json: { incompleteSearch: false, files } })
+    }
+    if (url.pathname === '/drive/v3/files' && q.includes('folio-document-revision')) {
+      const docMatch = q.match(/key='documentId' and value='([^']+)'/)
+      const files = [...driveFiles.values()].filter(f => f.appProperties?.kind === 'folio-document-revision'
+        && (!docMatch || f.appProperties?.documentId === docMatch[1]))
+      return route.fulfill({ json: { incompleteSearch: false, files } })
+    }
+    if (url.pathname === '/drive/v3/files/generateIds') {
+      return route.fulfill({ json: { ids: [`gen-file-${nextId++}`] } })
+    }
+    if (url.pathname === '/upload/drive/v3/files' && req.method() === 'POST') {
+      const text = req.postData() || ''
+      const parts = text.split(/--folio-[^\r\n]+/)
+      const meta = JSON.parse(parts[1].split('\r\n\r\n')[1].trim())
+      const payload = parts[2].split('\r\n\r\n')[1].trim()
+      if (meta.appProperties?.kind === 'folio-document-revision' || meta.appProperties?.kind === 'folio-resume-version') {
+        const rec = {
+          id: meta.id,
+          name: meta.name,
+          mimeType: 'application/json',
+          parents: meta.parents,
+          ownedByMe: true,
+          trashed: false,
+          appProperties: meta.appProperties,
+          payload,
+        }
+        driveFiles.set(rec.id, rec)
+        return route.fulfill({ json: rec })
+      }
+    }
+    const mediaMatch = url.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/)
+    if (mediaMatch && url.searchParams.get('alt') === 'media') {
+      const rec = driveFiles.get(decodeURIComponent(mediaMatch[1]))
+      if (rec) return route.fulfill({ body: rec.payload, contentType: 'application/json' })
+    }
+    return route.fallback()
+  })
+
+  await signIn(page)
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  const docsDialog = page.getByRole('dialog', { name: 'Named resumes' })
+  await docsDialog.getByRole('button', { name: 'Versioned Resume' }).click()
+  await expect(docsDialog).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('V1 Name')
+
+  // Save V1 version and verify duplicate detection.
+  await page.getByRole('button', { name: 'Resume versions' }).click()
+  const verDialog = page.getByRole('dialog', { name: 'Resume versions' })
+  await verDialog.getByRole('button', { name: 'Save Version' }).click()
+  await expect(verDialog.getByText('Resume version saved.')).toBeVisible({ timeout: 20_000 })
+  await expect(verDialog.getByRole('link', { name: 'Download PDF' })).toHaveCount(1)
+  await verDialog.getByRole('button', { name: 'Save Version' }).click()
+  await expect(verDialog.getByText('This version is already saved.')).toBeVisible({ timeout: 20_000 })
+  await verDialog.getByRole('button', { name: 'Close' }).click()
+
+  // Edit locally without syncing, then attempt Restore -> requires confirmation; Cancel preserves unsynced edit.
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Unsynced Edit')
+  await expect(page.getByText('Saved on this device.')).toBeVisible()
+  await page.getByRole('button', { name: 'Resume versions' }).click()
+  await verDialog.getByRole('button', { name: 'Restore' }).click()
+  await expect(verDialog.getByText('Unsynced local changes will be replaced.')).toBeVisible()
+  await verDialog.getByRole('button', { name: 'Cancel' }).click()
+  await verDialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('Unsynced Edit')
+
+  // Confirm restore applies V1 Name, preserves unsynced/local autosave state, and enables Sync now.
+  await page.getByRole('button', { name: 'Resume versions' }).click()
+  await verDialog.getByRole('button', { name: 'Restore' }).click()
+  await verDialog.getByRole('button', { name: 'Confirm restore' }).click()
+  await expect(verDialog.getByText(/Resume restored in the editor\./)).toBeVisible()
+  await verDialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('V1 Name')
+
+  // Rename, tombstone delete, and restore document -> version history is preserved.
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  const row = docsDialog.locator('li').filter({ hasText: 'Versioned Resume' })
+  await row.getByRole('button', { name: 'Rename', exact: true }).click()
+  await docsDialog.getByLabel('Rename resume').fill('Renamed Versioned Resume')
+  await docsDialog.getByRole('button', { name: 'Save name' }).click()
+  const renamedRow = docsDialog.locator('li').filter({ hasText: 'Renamed Versioned Resume' })
+  await expect(renamedRow).toBeVisible()
+  await renamedRow.getByRole('button', { name: 'Delete' }).click()
+  await docsDialog.getByRole('button', { name: 'Confirm delete' }).click()
+  await docsDialog.getByText(/Deleted resumes \(1\)/).click()
+  await docsDialog.getByRole('button', { name: 'Restore' }).click()
+  await docsDialog.getByRole('button', { name: 'Renamed Versioned Resume', exact: true }).click()
+  await expect(docsDialog).toBeHidden()
+  await page.getByRole('button', { name: 'Resume versions' }).click()
+  await expect(verDialog.getByRole('link', { name: 'Download PDF' })).toHaveCount(1)
+  await verDialog.getByRole('button', { name: 'Close' }).click()
+
+  // Duplicated document starts with an independent empty version history.
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await docsDialog.locator('li').filter({ hasText: 'Renamed Versioned Resume' }).getByRole('button', { name: 'Duplicate' }).click()
+  await docsDialog.getByRole('button', { name: 'Renamed Versioned Resume (Copy)', exact: true }).click()
+  await expect(docsDialog).toBeHidden()
+  await page.getByRole('button', { name: 'Resume versions' }).click()
+  await expect(verDialog.getByRole('link', { name: 'Download PDF' })).toHaveCount(0)
+  await verDialog.getByRole('button', { name: 'Close' }).click()
+
+  // Imported fixed-slot document starts with an independent empty version history.
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await docsDialog.getByLabel('Imported resume name').fill('Imported Versioned Resume')
+  await docsDialog.getByRole('button', { name: 'Import' }).click()
+  await expect(docsDialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Resume editor — Imported Versioned Resume' })).toBeVisible()
+  await page.getByRole('button', { name: 'Resume versions' }).click()
+  await expect(verDialog.getByRole('link', { name: 'Download PDF' })).toHaveCount(0)
+})

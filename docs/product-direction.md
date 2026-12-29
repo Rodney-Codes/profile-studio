@@ -63,6 +63,10 @@ Preserve the editing context when authorization expires. Resume only with the ve
 
 Use passive status for normal progress, actionable notifications for recoverable failures, and confirmations for material loss, deletion and publication. Ordinary edits, linked propagation and hiding information should be low-friction. Preserve the existing shared browser-generated PDF, selectable text, links, stable content references, user-owned storage, static export and existing provider integrations.
 
+## Lightweight & storage-efficient personal use
+
+Folio Studio must remain lightweight, storage-efficient, responsive, and maintainable for personal use. Avoid unbounded storage growth, unnecessary duplicate data, excessive Google Drive API calls, and unnecessary background processing, while keeping data integrity and recoverability protected.
+
 ## Product status and open reconciliations
 
 | Category | Current status |

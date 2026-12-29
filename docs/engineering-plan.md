@@ -231,7 +231,8 @@ The independent higher-effort Gemini review is accepted as the required independ
    - **3C.2D / 3C.3–3C.4 (Named-document management & modal UI refinement — Complete):** Added create, rename (`op: 'rename'`), duplicate (new `documentId`, sanitized portfolio Drive photo state), tombstone delete (`op: 'tombstone'`) & restore (`op: 'save'`), and non-destructive fixed-slot import in [namedDocumentSync.js](../src/namedDocumentSync.js), [NamedDocuments.jsx](../src/NamedDocuments.jsx), and [App.jsx](../src/App.jsx), plus presentation-only modal layout/styling polish in [NamedDocuments.jsx](../src/NamedDocuments.jsx) and [App.css](../src/App.css).
      - *Independent review outcome (Security: Approved; Correctness: Approved; M1–M2 resolved):* Blocks rename/delete on unsynced or sync-blocked active and background local drafts (`M1`), strips stale `upload`/`driveCutout` references regardless of `photo.source` (`M2`), and keeps sync status accurate after rename. Modal UI refinement verified with desktop (`1280×800`) and mobile (`390×844`) visual checks, `5/5` named-document browser tests, `0` lint errors, and `npm run build`. Document-specific Drive portraits, named-document version history, and named-document publishing remain deferred.
 3. **Session coordination:** Account-scoped Web Locks + `BroadcastChannel` for same-browser tab coordination and interrupted-auth recovery.
-4. **Explicit version-history migration:** Migrate named-document `Save Version` from in-place `store.write` in [resumeHistory.js](../src/resumeHistory.js) to immutable per-version Drive files (`kind: 'folio-resume-version'`).
+4. **Explicit version-history migration (Complete):** Migrated named-document `Save Version`, version viewing, and `Restore` to immutable per-version Drive files (`kind: 'folio-resume-version'`) keyed by `documentId` in [driveStorage.js](../src/driveStorage.js), [resumeHistory.js](../src/resumeHistory.js), [NamedDocumentSync.jsx](../src/NamedDocumentSync.jsx), and [App.jsx](../src/App.jsx). Preserves the five-version display limit without deleting older immutable files, enforces duplicate-save/PDF/session-authority checks, loads version history lazily when the dialog is opened, requires confirmation before replacing unsynced or sync-blocked local edits on restore (`!isSynced || document.syncBlockedReason`), preserves history across rename/delete/restore, and keeps duplicated/imported histories independent alongside fixed-slot `schema: 1` version history.
+   - *Independent review & verification outcome (Security: Approved; Correctness: Approved):* Verified with `28/28` unit tests, `12/12` browser tests (`named-documents.spec.js`, `resume.spec.js`), `0` lint errors (`2` pre-existing warnings), and `npm run build`.
 5. **Stage 3C.3–3C.4 (Lifecycle & legacy import):** Rename, copy (cleared destination), tombstone delete/restore, and fixed-slot import.
 6. **Later publishing integration & optional cleanup:** Named-document publishing integration, `confirmPublication` account/revision checks, `commit.sha` dispatch recovery, and (pending separate approval) Cloudflare Pages retirement while preserving GitHub Pages and general-purpose ZIP export.
 
@@ -251,3 +252,15 @@ The independent higher-effort Gemini review is accepted as the required independ
 | **F10 (Local privacy)** | Preserve account-scoped local draft persistence; no new retention policies; pending-write records store no OAuth credentials and clear upon confirmation. | **3C.2A** |
 | **F11 (Session coordination)** | Preserve one-active-editing-session requirement via account-scoped Web Locks + `BroadcastChannel` in supported same-browser contexts; prevent inactive sessions from editing/writing; document cross-browser/cross-device advisory limits. | **3C.2B** |
 | **F13 (Compatibility & graph)** | Preserve `schema: 1` fixed-slot workflows until authorized migration; impose no arbitrary 2-parent limit; validate cycles, self-references, and cross-document parent references. | **3C.2A** |
+
+### Deferred storage optimization and retention backlog
+
+This backlog must be addressed before declaring the overall project complete. Do not implement destructive pruning or storage migration until each item is scheduled and verified; do not establish arbitrary retention thresholds beyond the existing approved five-version user experience. For future live testing, use a small number of disposable documents and clean up test records safely rather than accumulating hundreds of entries.
+
+- Physical retention limits for explicit saved versions (`folio-resume-version`), consistent with the existing five-version user experience.
+- Safe pruning or compaction of immutable synchronization revision history (`folio-document-revision`) without breaking revision graph integrity.
+- Controlled permanent deletion of tombstoned documents and associated assets.
+- Cleanup of disposable test documents and associated revision/version files.
+- Evaluation of redundant PDF and snapshot storage.
+- Lazy loading and reduction of unnecessary Drive API requests.
+- Safe cleanup of obsolete local drafts, anchors, and pending records.

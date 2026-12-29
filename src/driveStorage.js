@@ -7,6 +7,7 @@ import {
 } from './revisionGraph.js'
 import { createPendingRevisionStore } from './pendingRevisionStore.js'
 import { inactiveSessionError } from './accountSession.js'
+import { resumeVersionKind } from './resumeHistory.js'
 
 const scope = 'https://www.googleapis.com/auth/drive.file'
 const api = 'https://www.googleapis.com/drive/v3'
@@ -517,6 +518,112 @@ async function createDriveStorage({ token, expiresAt }) {
       assertSessionActive?.()
       pendingStore.clear(user.permissionId, documentId)
       return { status: 'created', file: created, envelope }
+    },
+    async listNamedDocumentVersions(documentId, { limit = 5 } = {}) {
+      if (!driveId(documentId)) throw new Error('Invalid document identifier.')
+      const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+      if (folders.length > 1 || folders.some(folder => folder.ownedByMe !== true)) {
+        throw new Error('The Folio Studio Drive folder could not be identified safely.')
+      }
+      if (!folders.length) return []
+      const folder = folders[0].id
+      const entries = await listAll(
+        `${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and appProperties has { key='kind' and value='${resumeVersionKind}' } and appProperties has { key='documentId' and value='${documentId}' }`,
+        documentFields,
+      )
+      const validFiles = entries.filter(file => {
+        const props = file?.appProperties
+        return driveId(file?.id)
+          && file.ownedByMe === true
+          && file.trashed === false
+          && file.mimeType === jsonMime
+          && Array.isArray(file.parents) && file.parents.includes(folder)
+          && props?.kind === resumeVersionKind
+          && props?.documentId === documentId
+          && typeof props?.versionId === 'string' && props.versionId.length > 0
+          && Number.isFinite(Date.parse(props?.savedAt))
+      }).sort((a, b) => Date.parse(b.appProperties.savedAt) - Date.parse(a.appProperties.savedAt)
+        || b.appProperties.versionId.localeCompare(a.appProperties.versionId)
+        || b.id.localeCompare(a.id))
+      const versions = []
+      for (const file of validFiles) {
+        if (versions.length >= limit) break
+        try {
+          const response = await request(`${api}/files/${encodeURIComponent(file.id)}?alt=media`)
+          const data = await response.json()
+          if (data?.schema === 1
+            && data?.kind === resumeVersionKind
+            && data?.documentId === documentId
+            && data?.id === file.appProperties.versionId
+            && Number.isFinite(Date.parse(data?.savedAt))
+            && /^data:application\/pdf;base64,[a-z0-9+/]+=*$/i.test(data?.pdf ?? '')
+            && typeof data?.snapshot?.name === 'string'
+            && Array.isArray(data?.snapshot?.blocks)) {
+            versions.push({ id: data.id, savedAt: data.savedAt, pdf: data.pdf, snapshot: data.snapshot })
+          }
+        } catch (error) {
+          if (error?.code === 'expired') throw error
+        }
+      }
+      return versions
+    },
+    async writeNamedDocumentVersion({ documentId, version, assertSessionActive } = {}) {
+      if (typeof assertSessionActive !== 'function') throw new Error('Session authority verification is required.')
+      assertSessionActive()
+      if (!driveId(documentId)) throw new Error('Invalid document identifier.')
+      if (!version || typeof version.id !== 'string' || !version.id
+        || !Number.isFinite(Date.parse(version.savedAt))
+        || !/^data:application\/pdf;base64,[a-z0-9+/]+=*$/i.test(version.pdf ?? '')
+        || typeof version.snapshot?.name !== 'string'
+        || !Array.isArray(version.snapshot?.blocks)) {
+        throw new Error('The resume version payload is invalid.')
+      }
+      const folder = await getFolder()
+      assertSessionActive()
+      const generated = await (await request(`${api}/files/generateIds?count=1&space=drive&type=files`)).json()
+      const reservedId = Array.isArray(generated?.ids) && generated.ids.length === 1 ? generated.ids[0] : null
+      if (!driveId(reservedId)) throw new Error('Google Drive did not return a valid file identifier.')
+      assertSessionActive()
+      const payload = {
+        schema: 1,
+        kind: resumeVersionKind,
+        documentId,
+        id: version.id,
+        savedAt: version.savedAt,
+        pdf: version.pdf,
+        snapshot: version.snapshot,
+      }
+      const metadata = {
+        id: reservedId,
+        name: `folio-version-${documentId}-${version.id}.json`,
+        mimeType: jsonMime,
+        parents: [folder],
+        appProperties: {
+          kind: resumeVersionKind,
+          documentId,
+          versionId: version.id,
+          savedAt: version.savedAt,
+        },
+      }
+      const boundary = `folio-${crypto.randomUUID()}`
+      const body = new Blob([
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+        `--${boundary}\r\nContent-Type: ${jsonMime}\r\n\r\n${JSON.stringify(payload)}\r\n--${boundary}--\r\n`,
+      ])
+      const response = await request(`${uploadApi}/files?uploadType=multipart&fields=${documentFields}`, {
+        method: 'POST',
+        headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        body,
+      })
+      const created = await response.json()
+      if (created.id !== reservedId || created.ownedByMe !== true || created.trashed !== false
+        || created.mimeType !== jsonMime || !Array.isArray(created.parents) || !created.parents.includes(folder)
+        || created.appProperties?.kind !== resumeVersionKind
+        || created.appProperties?.documentId !== documentId
+        || created.appProperties?.versionId !== version.id) {
+        throw new Error('Google Drive could not verify the saved resume version.')
+      }
+      return created
     },
     async read(key) {
       const { file } = await locate(key)

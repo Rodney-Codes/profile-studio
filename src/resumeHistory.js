@@ -1,6 +1,7 @@
 const resumeKeys = ['name', 'email', 'phone', 'linkedin', 'details', 'blocks', 'headingStyles',
   'formatting', 'nameStyle', 'contactStyle', 'resumeDesign', 'resumeCompilation']
 const maxPdfBytes = 4 * 1024 * 1024
+export const resumeVersionKind = 'folio-resume-version'
 
 export function resumeSnapshot(profile) {
   return Object.fromEntries(resumeKeys.map(key => [key, profile[key]]))
@@ -41,4 +42,26 @@ export async function saveResumeVersion(store, draft, file, snapshot, { assertSe
   assertSessionActive?.()
   await store.write(key, { schema: 1, versions: next }, previous)
   return { versions: next, duplicate: false }
+}
+
+export async function saveNamedDocumentVersion(store, documentId, file, snapshot, { assertSessionActive } = {}) {
+  if (typeof assertSessionActive !== 'function') throw new Error('Session authority verification is required.')
+  assertSessionActive()
+  if (file.size > maxPdfBytes) throw new Error('The generated resume PDF exceeds the 4 MB limit for version history.')
+  if (await file.slice(0, 5).text() !== '%PDF-') throw new Error('The resume PDF could not be generated.')
+  assertSessionActive()
+  const versions = await store.listNamedDocumentVersions(documentId)
+  if (versions.some(version => JSON.stringify(version.snapshot) === JSON.stringify(snapshot))) {
+    return { versions, duplicate: true }
+  }
+  const pdf = await readAsDataUrl(file)
+  const version = {
+    id: crypto.randomUUID(),
+    savedAt: new Date().toISOString(),
+    pdf,
+    snapshot,
+  }
+  assertSessionActive()
+  await store.writeNamedDocumentVersion({ documentId, version, assertSessionActive })
+  return { versions: [version, ...versions].slice(0, 5), duplicate: false }
 }

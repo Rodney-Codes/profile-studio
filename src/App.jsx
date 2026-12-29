@@ -679,6 +679,8 @@ function App() {
           {activeDocument ? (
             <NamedDocumentSync key={`${activeDocument.documentId}:${account}`} store={drive} document={activeDocument}
               profile={profile} sessionActive={sessionActive} assertSessionActive={assertSessionActive}
+              showVersions={view === 'resume'}
+              onRestore={snapshot => saveProfile(loadProfile({ ...profile, ...resumeSnapshot(snapshot) }))}
               onSynced={handleNamedDocumentSynced} onExpired={onDriveExpired} />
           ) : (
             <DrivePanel showVersions={view === 'resume'} key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
