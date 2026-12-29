@@ -16,7 +16,7 @@ function NumberField({ label, value, placeholder, onChange, min, max, step, unit
   </label>
 }
 
-export function TextStyleFields({ value, onChange, fallbackLabel = 'Template default' }) {
+function TextStyleFields({ value, onChange, fallbackLabel = 'Template default' }) {
   const set = (key, next) => onChange({ ...value, [key]: next })
   return <>
     <label className="field"><span>Font</span>
@@ -48,7 +48,7 @@ export function TextStyleFields({ value, onChange, fallbackLabel = 'Template def
   </>
 }
 
-export function TextFormattingFields({ value, onChange, kind, fallbackLabel }) {
+function TextFormattingFields({ value, onChange, kind, fallbackLabel }) {
   const set = (key, next) => onChange({ ...value, [key]: next })
   return <>
       <TextStyleFields value={value} onChange={onChange} fallbackLabel={fallbackLabel} />

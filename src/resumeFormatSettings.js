@@ -48,7 +48,7 @@ function validColor(color) {
   return /^#[\da-f]{6}$/i.test(color)
 }
 
-export function textDeclarations(choice = {}) {
+function textDeclarations(choice = {}) {
   const font = Object.hasOwn(fonts, choice.font) ? fonts[choice.font].css : ''
   const size = numberInRange(choice.size, 6, 48)
   return [
@@ -61,7 +61,7 @@ export function textDeclarations(choice = {}) {
   ].filter(Boolean).join(' ')
 }
 
-export function spacingDeclaration(property, value, unit = 'pt', min = 0, max = 48) {
+function spacingDeclaration(property, value, unit = 'pt', min = 0, max = 48) {
   const number = numberInRange(value, min, max)
   return number === undefined ? '' : `${property}: ${number}${unit} !important;`
 }

@@ -20,7 +20,7 @@ function pickDefined(source, keys) {
   return out
 }
 
-export function profileToRevisionParts(profile, { includePortfolio = Boolean(profile.portfolioTemplate) } = {}) {
+function profileToRevisionParts(profile, { includePortfolio = Boolean(profile.portfolioTemplate) } = {}) {
   const appearanceId = profile.resumeDesign || 'classic'
   return {
     appearanceId,

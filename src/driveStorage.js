@@ -94,7 +94,7 @@ export async function restoreDriveSession() {
   return createDriveStorage(saved)
 }
 
-export function storageConflict() {
+function storageConflict() {
   return Object.assign(new Error('The synced copy changed on another device.'), { code: 'conflict' })
 }
 

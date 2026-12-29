@@ -106,7 +106,7 @@ function validateEnvelopeShape(envelope) {
 /**
  * Compute contentHash (canonical { name, resume, portfolio }) and revisionHash (full envelope).
  */
-export async function computeRevisionHashes(envelope) {
+async function computeRevisionHashes(envelope) {
   const contentHash = envelope.op === 'tombstone'
     ? null
     : await sha256Hex(canonicalJson({ name: envelope.name, resume: envelope.resume, portfolio: envelope.portfolio }))

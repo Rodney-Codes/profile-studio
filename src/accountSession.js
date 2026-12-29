@@ -1,6 +1,6 @@
 const validAccount = /^[\w.-]{1,128}$/
 
-export function accountLockName(account) {
+function accountLockName(account) {
   return `folio-account-session:${account}`
 }
 

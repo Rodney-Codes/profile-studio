@@ -1,6 +1,6 @@
 # Folio Studio competitive research
 
-Completed research dated 2026-12-26. The [catalogue](project-catalogue.md) has 29 Stage A candidates plus DeveloperFolio. Ten references received focused investigation, including Astro and DeveloperFolio for the portfolio workstream.
+Completed Stage A research dated 2026-12-26. This archive records the pre-v1 baseline and proposals. See the [product direction](../../product-direction.md) and [engineering plan](../../engineering-plan.md) for released behavior and deferred work. The [catalogue](project-catalogue.md) has 29 Stage A candidates plus DeveloperFolio. Ten references received focused investigation, including Astro and DeveloperFolio for the portfolio workstream.
 
 ## Executive summary
 
@@ -10,7 +10,7 @@ Folio's strongest advantages are **a shared preview/download PDF artifact**, **s
 - **Test focused architecture changes.** Europass provides a selective-profile workflow and JSON Resume provides an interchange reference. Test named role variants with preserved overrides before changing persistence. Use a second portfolio template to validate one registration contract across the editor preview, full preview and export. Reactive Resume, RenderCV and Career Pilot supply different examples of template primitives and registration. [Engineering catalogue](engineering-findings.md)
 - **Build on portable publishing.** Astro's asset handling and DeveloperFolio's configurable portfolio sections support a ZIP-first hypothesis and a stronger case-study workflow. Joplin and Decap inform how to keep recovery, published state and editing intent distinct. Defer provider rollback, a hosted document-rendering service, a marketplace or major sync replacement until evidence justifies them. [Portfolio and recovery findings](engineering-findings.md#portfolio-architecture-and-self-contained-export)
 
-**Recommended next development phase:** limited existing-workflow improvements, then a ZIP portability spike. Proceed to named variants and template contract prototypes only with the decisions called out in the roadmap. [Decisions and sequence](recommendations.md)
+**Original research recommendation:** limited existing-workflow improvements, then a ZIP portability spike. Proceed to named variants and template contract prototypes only with the decisions called out in the roadmap. [Decisions and sequence](recommendations.md)
 
 ## Research index
 
@@ -24,6 +24,5 @@ Folio's strongest advantages are **a shared preview/download PDF artifact**, **s
 | Responsible reuse and asset distribution | [Licensing and reuse](licensing-and-reuse.md) |
 | Decisions, priorities and scale implications | [Recommendations and roadmap](recommendations.md) · [Opportunity backlog](opportunity-backlog.md) |
 | Source excerpts and future problem index | [Sources](sources.md) |
-| Approved Stage A investigation plan | [Investigation plan](investigation-plan.md) |
 
 Evidence combines targeted source excerpts, official docs and a small public feedback sample. Hosted workflow coverage and older issue reports are qualified. Stage A's seven focused unit tests passed. No external code execution, browser suite or live provider check was performed. Independent architecture and security source assessments are incorporated. [Scope and limits](sources.md#limits-and-independent-input)

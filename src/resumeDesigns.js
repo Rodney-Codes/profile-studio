@@ -1,6 +1,6 @@
 import { numberTemplates } from './numberTemplates'
 
-export const defaultResumeDesign = 'classic'
+const defaultResumeDesign = 'classic'
 
 export const resumeDesigns = numberTemplates({
   classic: {
