@@ -80,7 +80,9 @@ export async function publishToGithub(github, user, repo, files) {
       method: 'POST', data: { ref: repository.default_branch },
     }), [404, 422])
   } catch {
-    throw Object.assign(new Error('The website files were committed, but GitHub could not start Pages deployment. Check Actions permissions, then publish again.'), { status: 502 })
+    throw Object.assign(new Error('The website files were committed, but GitHub could not start Pages deployment. Check Actions permissions, then publish again.'), {
+      status: 502, repo, sha: commit.sha, repositoryUrl: repository.html_url,
+    })
   }
   return { repo, sha: commit.sha, repositoryUrl: repository.html_url }
 }

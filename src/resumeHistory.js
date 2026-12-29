@@ -63,5 +63,15 @@ export async function saveNamedDocumentVersion(store, documentId, file, snapshot
   }
   assertSessionActive()
   await store.writeNamedDocumentVersion({ documentId, version, assertSessionActive })
-  return { versions: [version, ...versions].slice(0, 5), duplicate: false }
+  let pruned = 0
+  if (versions.length >= 5 && typeof store.pruneNamedDocumentVersions === 'function') {
+    try {
+      const result = await store.pruneNamedDocumentVersions(documentId, { keepCount: 5, assertSessionActive })
+      pruned = result?.trashedCount ?? 0
+    } catch (error) {
+      if (error?.code === 'expired') throw error
+      // Interrupted pruning is non-fatal; the newly saved version is already persisted.
+    }
+  }
+  return { versions: [version, ...versions].slice(0, 5), duplicate: false, pruned }
 }

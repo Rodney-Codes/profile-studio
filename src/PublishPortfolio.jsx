@@ -3,10 +3,11 @@ import { publicHttpUrl } from './publicHttpUrl'
 import { useCloudflarePublishing } from './cloudflarePublishing'
 import { deploymentStatus, githubRequest, submitGithubPublish } from './githubPublishing'
 import { portfolioPublicationReview } from './portfolioPublicationReview'
+import { verifyNamedDocumentForPublishing } from './namedDocumentSync'
 
 const resumePrivacyNotice = 'The downloadable resume may contain information that is hidden on your portfolio website.'
 
-export default function PublishPortfolio({ account = '', draft, profile, getPreviewData, uploadedPortrait, previewHref, sessionActive, assertSessionActive }) {
+export default function PublishPortfolio({ account = '', draft, store = null, document = null, profileText = '', profile, getPreviewData, uploadedPortrait, previewHref, sessionActive, assertSessionActive }) {
   const dialog = useRef(null)
   const reviewHeading = useRef(null)
   const reviewButton = useRef(null)
@@ -37,6 +38,12 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
   const destinationKey = JSON.stringify([account, draft, destination, directCloudflare, github?.login, repo.trim(), cloudflare.account, cloudflare.project.trim()])
   const photo = profile.portfolioHero.photo
   const needsPhoto = photo.source === 'drive' && !uploadedPortrait
+  const isNamedDocument = Boolean(document)
+  const namedSyncBlocked = isNamedDocument && (Boolean(document.syncBlockedReason) || profileText !== document.syncedProfileText)
+  const namedBlockReason = !isNamedDocument ? ''
+    : document.syncBlockedReason ? `Syncing is paused (${document.syncBlockedReason}). Resolve the sync issue before publishing.`
+      : profileText !== document.syncedProfileText ? 'Sync your named resume to Google Drive before publishing.'
+        : ''
 
   const loadGithubSession = useCallback(session => {
     setGithub(session)
@@ -150,6 +157,10 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
     setError('')
     setExported(false)
     const driveUrl = source === 'drive' ? publicHttpUrl(link) : ''
+    if (publishesDirectly && namedSyncBlocked) {
+      setError(namedBlockReason)
+      return
+    }
     if (needsPhoto) {
       setError('Load the saved photo before publishing, or choose another photo source in the portfolio editor.')
       return
@@ -160,6 +171,14 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
     }
     setExporting(true)
     try {
+      if (publishesDirectly && isNamedDocument) {
+        await verifyNamedDocumentForPublishing({
+          store,
+          documentId: document.documentId,
+          expectedRevisionId: document.revisionId,
+          assertSessionActive,
+        })
+      }
       const { buildPortfolioWebsite } = await import('./exportPortfolioWebsite')
       const data = getPreviewData(profile, uploadedPortrait)
       const selectedPdf = source === 'pdf' ? pdf : null
@@ -172,9 +191,13 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
         : directCloudflare && cloudflare.deployment?.project === cloudflare.project.trim() ? cloudflare.deployment : null
       setReview({
         ...portfolioPublicationReview(profile, data, files, selectedPdf, driveUrl),
-        account, draft, files, destinationName, destinationKey, publishesDirectly, previous: previous?.state,
+        account, draft, revisionId: document?.revisionId ?? null, profileText, files, destinationName, destinationKey, publishesDirectly, previous: previous?.state,
       })
     } catch (cause) {
+      if (review) backFromReview()
+      if (cause.sha) {
+        setDeployment({ repo: cause.repo, sha: cause.sha, repositoryUrl: cause.repositoryUrl, state: 'pending', started: Date.now() })
+      }
       setError(cause.message)
     } finally {
       setExporting(false)
@@ -184,7 +207,10 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
   async function confirmPublication() {
     if (!review || exporting || !sessionActive) return
     try { assertSessionActive() } catch (cause) { setError(cause.message); return }
-    if (review.account !== account || review.draft !== draft || review.destinationKey !== destinationKey
+    if (review.account !== account || review.draft !== draft
+      || review.revisionId !== (document?.revisionId ?? null) || review.profileText !== profileText
+      || review.destinationKey !== destinationKey
+      || (review.publishesDirectly && namedSyncBlocked)
       || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))
       || (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing'))) {
       backFromReview()
@@ -194,8 +220,16 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
     setExporting(true)
     setError('')
     const { files } = review
-    setReview(null)
     try {
+      if (review.publishesDirectly && isNamedDocument) {
+        await verifyNamedDocumentForPublishing({
+          store,
+          documentId: document.documentId,
+          expectedRevisionId: review.revisionId,
+          assertSessionActive,
+        })
+      }
+      setReview(null)
       if (destination === 'github') {
         setDeployment(null)
         const result = await submitGithubPublish(repo.trim(), files, account)
@@ -208,6 +242,10 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
         setExported(true)
       }
     } catch (cause) {
+      if (review) backFromReview()
+      if (cause.sha) {
+        setDeployment({ repo: cause.repo, sha: cause.sha, repositoryUrl: cause.repositoryUrl, state: 'pending', started: Date.now() })
+      }
       setError(cause.message)
     } finally {
       setExporting(false)

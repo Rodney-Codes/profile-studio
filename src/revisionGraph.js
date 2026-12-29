@@ -1,10 +1,10 @@
-const validOps = new Set(['save', 'rename', 'tombstone'])
+const validOps = new Set(['save', 'rename', 'tombstone', 'checkpoint'])
 const validId = /^[\w-]{1,128}$/
 const validSha256 = /^[a-f0-9]{64}$/
 const maxAppPropertyBytes = 124
 const allowedEnvelopeKeys = new Set([
   'schema', 'documentId', 'revisionId', 'parentRevisionIds', 'op',
-  'name', 'contentHash', 'revisionHash', 'resume', 'portfolio',
+  'checkpointOf', 'name', 'contentHash', 'revisionHash', 'resume', 'portfolio',
 ])
 export const revisionKind = 'folio-document-revision'
 export const parentsOverflowMarker = 'overflow'
@@ -82,6 +82,14 @@ function validateEnvelopeShape(envelope) {
     if (seenParents.has(parentId)) return 'Duplicate parent revision identity.'
     seenParents.add(parentId)
   }
+  if (envelope.op === 'checkpoint') {
+    if (envelope.parentRevisionIds.length !== 0) return 'Checkpoint revisions must not have parent revisions.'
+    if (!validId.test(envelope.checkpointOf ?? '') || envelope.checkpointOf === envelope.revisionId) {
+      return 'Invalid checkpoint target revision identity.'
+    }
+  } else if (envelope.checkpointOf !== undefined) {
+    return 'Unexpected checkpoint target on non-checkpoint revision.'
+  }
   if (envelope.op === 'tombstone') {
     if (envelope.contentHash !== null || envelope.resume !== null || envelope.portfolio !== null) {
       return 'Tombstone revisions must not carry content.'
@@ -108,6 +116,7 @@ export async function computeRevisionHashes(envelope) {
     revisionId: envelope.revisionId,
     parentRevisionIds: envelope.parentRevisionIds,
     op: envelope.op,
+    ...(envelope.op === 'checkpoint' ? { checkpointOf: envelope.checkpointOf } : {}),
     name: envelope.name,
     contentHash,
     resume: envelope.resume,
@@ -124,6 +133,7 @@ export async function createRevisionEnvelope({
   revisionId = crypto.randomUUID(),
   parentRevisionIds = [],
   op = 'save',
+  checkpointOf,
   name,
   resume = null,
   portfolio = null,
@@ -134,6 +144,7 @@ export async function createRevisionEnvelope({
     revisionId,
     parentRevisionIds: [...parentRevisionIds],
     op,
+    ...(op === 'checkpoint' ? { checkpointOf } : {}),
     name: typeof name === 'string' ? name.trim() : '',
     contentHash: null,
     revisionHash: '0'.repeat(64),
@@ -184,6 +195,7 @@ export function buildRevisionAppProperties(envelope) {
     documentId: envelope.documentId,
     revisionId: envelope.revisionId,
     op: envelope.op,
+    ...(envelope.op === 'checkpoint' ? { checkpointOf: envelope.checkpointOf } : {}),
     revisionHash: envelope.revisionHash,
     parents,
   }
@@ -219,6 +231,11 @@ export function verifyRevisionMetadataConsistency(fileMeta, envelope) {
   if (props.documentId !== envelope.documentId) return 'Metadata documentId mismatch.'
   if (props.revisionId !== envelope.revisionId) return 'Metadata revisionId mismatch.'
   if (props.op !== envelope.op) return 'Metadata operation mismatch.'
+  if (envelope.op === 'checkpoint') {
+    if (props.checkpointOf !== envelope.checkpointOf) return 'Metadata checkpointOf mismatch.'
+  } else if (props.checkpointOf !== undefined) {
+    return 'Unexpected metadata checkpointOf.'
+  }
   if (props.revisionHash !== envelope.revisionHash) return 'Metadata revisionHash mismatch.'
   if (typeof fileMeta?.name !== 'string' || fileMeta.name.trim() !== envelope.name) {
     return 'Metadata display name mismatch.'
@@ -260,6 +277,7 @@ export function analyzeRevisionGraph(records, {
     }
     if (!record || record.malformed || !validId.test(record.revisionId ?? '') || !validOps.has(record.op)
       || !Array.isArray(record.parentRevisionIds)
+      || (record.op === 'checkpoint' && (!validId.test(record.checkpointOf ?? '') || record.parentRevisionIds.length !== 0))
       || (documentId && record.documentId !== documentId)) {
       malformed.push(record)
       continue
@@ -280,11 +298,26 @@ export function analyzeRevisionGraph(records, {
     byRevision.set(record.revisionId, record)
   }
 
+  const supersededIds = new Set()
+  const cpQueue = []
+  for (const record of byRevision.values()) {
+    if (record.op === 'checkpoint' && record.checkpointOf) cpQueue.push(record.checkpointOf)
+  }
+  while (cpQueue.length) {
+    const targetId = cpQueue.shift()
+    if (supersededIds.has(targetId)) continue
+    supersededIds.add(targetId)
+    const target = byRevision.get(targetId)
+    if (!target) continue
+    for (const parentId of target.parentRevisionIds) cpQueue.push(parentId)
+    if (target.op === 'checkpoint' && target.checkpointOf) cpQueue.push(target.checkpointOf)
+  }
+
   for (const record of byRevision.values()) {
     for (const parentId of record.parentRevisionIds) {
       if (otherDocumentRevisionIds.has(parentId)) {
         crossDocumentParents.push({ revisionId: record.revisionId, parentId })
-      } else if (!byRevision.has(parentId)) {
+      } else if (!byRevision.has(parentId) && !supersededIds.has(record.revisionId)) {
         missingAncestors.push({ revisionId: record.revisionId, missingParentId: parentId })
       }
     }
@@ -321,7 +354,7 @@ export function analyzeRevisionGraph(records, {
   for (const record of byRevision.values()) {
     for (const parentId of record.parentRevisionIds) referencedParents.add(parentId)
   }
-  const heads = [...byRevision.values()].filter(record => !referencedParents.has(record.revisionId))
+  const heads = [...byRevision.values()].filter(record => !referencedParents.has(record.revisionId) && !supersededIds.has(record.revisionId))
 
   const corrupted = hasCycle || selfReferences.length > 0 || crossDocumentParents.length > 0
     || duplicateRevisions.length > 0 || malformed.length > 0
@@ -339,6 +372,7 @@ export function analyzeRevisionGraph(records, {
     heads,
     canWrite: status === 'empty' || status === 'clean',
     revisions: byRevision,
+    supersededIds,
     hasCycle,
     malformed,
     unavailable,

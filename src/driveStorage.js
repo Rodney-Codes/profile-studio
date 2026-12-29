@@ -195,11 +195,38 @@ async function createDriveStorage({ token, expiresAt }) {
 
   const { user } = await (await request(`${api}/about?fields=user(permissionId,displayName,emailAddress)`)).json()
   if (!user?.permissionId) throw new Error('The storage service could not identify this account.')
+  const maxCacheEntries = 50
+  const maxCacheBytes = 1024 * 1024
+  const maxCacheEntryBytes = 256 * 1024
+  const immutableCache = new Map()
+  let immutableCacheBytes = 0
+  function evictCacheEntry(fileId) {
+    const existing = immutableCache.get(fileId)
+    if (!existing) return
+    immutableCacheBytes -= existing.bytes
+    immutableCache.delete(fileId)
+  }
+  function cacheImmutable(fileId, envelope) {
+    if (!driveId(fileId) || !envelope || typeof envelope !== 'object') return
+    const json = JSON.stringify(envelope)
+    const bytes = new TextEncoder().encode(json).byteLength
+    if (bytes > maxCacheEntryBytes) return
+    evictCacheEntry(fileId)
+    while (immutableCache.size > 0 && (immutableCache.size >= maxCacheEntries || immutableCacheBytes + bytes > maxCacheBytes)) {
+      evictCacheEntry(immutableCache.keys().next().value)
+    }
+    immutableCache.set(fileId, { json, bytes })
+    immutableCacheBytes += bytes
+  }
 
   return {
     user,
     expiresAt,
-    close: () => session.abort(),
+    close: () => {
+      immutableCache.clear()
+      immutableCacheBytes = 0
+      session.abort()
+    },
     rememberSession() {
       if (!(expiresAt > Date.now())) return
       try { sessionStorage.setItem(driveSessionKey, JSON.stringify({ token, expiresAt, clientId: googleClientId })) }
@@ -262,7 +289,8 @@ async function createDriveStorage({ token, expiresAt }) {
           }
           revisionRecords.push({
             fileId: file.id, documentId: props.documentId, revisionId: props.revisionId,
-            op: props.op, name: file.name, revisionHash: props.revisionHash, parentRevisionIds, file,
+            op: props.op, ...(props.op === 'checkpoint' ? { checkpointOf: props.checkpointOf } : {}),
+            name: file.name, revisionHash: props.revisionHash, parentRevisionIds, file,
           })
         }
       }
@@ -341,6 +369,7 @@ async function createDriveStorage({ token, expiresAt }) {
           documentId: props.documentId,
           revisionId: props.revisionId,
           op: props.op,
+          ...(props.op === 'checkpoint' ? { checkpointOf: props.checkpointOf } : {}),
           name: file.name,
           revisionHash: props.revisionHash,
           parentRevisionIds,
@@ -362,11 +391,22 @@ async function createDriveStorage({ token, expiresAt }) {
         || fileMeta.mimeType !== jsonMime || !Array.isArray(fileMeta.parents) || !fileMeta.parents.includes(folder)) {
         throw new Error('This revision is unavailable.')
       }
+      const cached = immutableCache.get(fileMeta.id)
+      if (cached) {
+        const envelope = JSON.parse(cached.json)
+        const metaError = verifyRevisionMetadataConsistency(fileMeta, envelope)
+        if (metaError) {
+          evictCacheEntry(fileMeta.id)
+          throw new Error(metaError)
+        }
+        return { file: fileMeta, envelope }
+      }
       const envelope = await (await request(`${api}/files/${encodeURIComponent(fileMeta.id)}?alt=media`)).json()
       const validation = await validateRevisionEnvelope(envelope)
       if (!validation.valid) throw new Error(validation.reason)
       const metaError = verifyRevisionMetadataConsistency(fileMeta, envelope)
       if (metaError) throw new Error(metaError)
+      cacheImmutable(fileMeta.id, envelope)
       return { file: fileMeta, envelope }
     },
     async reconcilePendingRevision(documentId, pendingStore = createPendingRevisionStore(), { retryOn404 = true, assertSessionActive } = {}) {
@@ -516,6 +556,7 @@ async function createDriveStorage({ token, expiresAt }) {
         return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false, assertSessionActive })
       }
       assertSessionActive?.()
+      cacheImmutable(created.id, envelope)
       pendingStore.clear(user.permissionId, documentId)
       return { status: 'created', file: created, envelope }
     },
@@ -624,6 +665,158 @@ async function createDriveStorage({ token, expiresAt }) {
         throw new Error('Google Drive could not verify the saved resume version.')
       }
       return created
+    },
+    async pruneNamedDocumentVersions(documentId, { keepCount = 5, assertSessionActive } = {}) {
+      if (typeof assertSessionActive !== 'function') throw inactiveSessionError()
+      assertSessionActive()
+      if (!driveId(documentId)) throw new Error('Invalid document identifier.')
+      const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+      if (folders.length !== 1 || folders[0].ownedByMe !== true) {
+        throw new Error('The Folio Studio Drive folder could not be identified safely.')
+      }
+      const folder = folders[0].id
+      const entries = await listAll(
+        `${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and appProperties has { key='kind' and value='${resumeVersionKind}' } and appProperties has { key='documentId' and value='${documentId}' }`,
+        documentFields,
+      )
+      const validFiles = entries.filter(file => {
+        const props = file?.appProperties
+        return driveId(file?.id)
+          && file.ownedByMe === true
+          && file.trashed === false
+          && file.mimeType === jsonMime
+          && Array.isArray(file.parents) && file.parents.includes(folder)
+          && props?.kind === resumeVersionKind
+          && props?.documentId === documentId
+          && typeof props?.versionId === 'string' && props.versionId.length > 0
+          && Number.isFinite(Date.parse(props?.savedAt))
+      }).sort((a, b) => Date.parse(b.appProperties.savedAt) - Date.parse(a.appProperties.savedAt)
+        || b.appProperties.versionId.localeCompare(a.appProperties.versionId)
+        || b.id.localeCompare(a.id))
+
+      let kept = 0
+      let cutoffIndex = -1
+      for (let i = 0; i < validFiles.length; i++) {
+        const file = validFiles[i]
+        try {
+          const response = await request(`${api}/files/${encodeURIComponent(file.id)}?alt=media`)
+          const data = await response.json()
+          if (data?.schema === 1
+            && data?.kind === resumeVersionKind
+            && data?.documentId === documentId
+            && data?.id === file.appProperties.versionId
+            && Number.isFinite(Date.parse(data?.savedAt))
+            && /^data:application\/pdf;base64,[a-z0-9+/]+=*$/i.test(data?.pdf ?? '')
+            && typeof data?.snapshot?.name === 'string'
+            && Array.isArray(data?.snapshot?.blocks)) {
+            kept++
+            if (kept >= keepCount) {
+              cutoffIndex = i
+              break
+            }
+          }
+        } catch (error) {
+          if (error?.code === 'expired') throw error
+        }
+      }
+      if (kept < keepCount || cutoffIndex === -1) return { trashedCount: 0 }
+      let trashedCount = 0
+      for (const oldFile of validFiles.slice(cutoffIndex + 1)) {
+        assertSessionActive()
+        await request(`${api}/files/${encodeURIComponent(oldFile.id)}?fields=id,trashed`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': jsonMime },
+          body: JSON.stringify({ trashed: true }),
+        })
+        trashedCount++
+      }
+      return { trashedCount }
+    },
+    async trashNamedDocumentAssets(documentId, { tombstoneFileIds = new Set(), assertSessionActive } = {}) {
+      if (typeof assertSessionActive !== 'function') throw inactiveSessionError()
+      assertSessionActive()
+      if (!driveId(documentId)) throw new Error('Invalid document identifier.')
+      const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+      if (folders.length > 1 || folders.some(folder => folder.ownedByMe !== true)) {
+        throw new Error('The Folio Studio Drive folder could not be identified safely.')
+      }
+      if (!folders.length) return { trashedCount: 0 }
+      const folder = folders[0].id
+      const photoOrig = `portfolio-photo-doc-${documentId}-original`
+      const photoCut = `portfolio-photo-doc-${documentId}-cutout`
+      const query = `${documentQuery} and '${folder}' in parents and (`
+        + `appProperties has { key='documentId' and value='${documentId}' }`
+        + ` or appProperties has { key='folio' and value='${photoOrig}' }`
+        + ` or appProperties has { key='folio' and value='${photoCut}' })`
+      const files = await listAll(query, documentFields)
+      const eligible = files.filter(file => {
+        if (!driveId(file?.id) || file.ownedByMe !== true || file.trashed !== false
+          || !Array.isArray(file.parents) || !file.parents.includes(folder)) return false
+        const props = file.appProperties
+        if (file.mimeType === jsonMime && (props?.kind === revisionKind || props?.kind === resumeVersionKind)) {
+          return props?.documentId === documentId
+        }
+        if (file.mimeType === 'image/webp') {
+          return props?.folio === photoOrig || props?.folio === photoCut
+        }
+        return false
+      })
+      const isTombstoneFile = file => tombstoneFileIds.has(file.id) || file.appProperties?.op === 'tombstone'
+      const ordered = [
+        ...eligible.filter(file => !isTombstoneFile(file)),
+        ...eligible.filter(file => isTombstoneFile(file)),
+      ]
+      let trashedCount = 0
+      for (const file of ordered) {
+        assertSessionActive()
+        await request(`${api}/files/${encodeURIComponent(file.id)}?fields=id,trashed`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': jsonMime },
+          body: JSON.stringify({ trashed: true }),
+        })
+        evictCacheEntry(file.id)
+        trashedCount++
+      }
+      return { trashedCount }
+    },
+    async trashRevisionFiles(documentId, fileIds, { assertSessionActive } = {}) {
+      if (typeof assertSessionActive !== 'function') throw inactiveSessionError()
+      assertSessionActive()
+      if (!driveId(documentId)) throw new Error('Invalid document identifier.')
+      const orderedIds = (fileIds ?? []).filter(driveId)
+      if (!orderedIds.length) return { trashedCount: 0 }
+      const folders = await listAll(`${documentQuery} and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='folio' and value='folder' }`, 'id,ownedByMe')
+      if (folders.length !== 1 || folders[0].ownedByMe !== true) {
+        throw new Error('The Folio Studio Drive folder could not be identified safely.')
+      }
+      const folder = folders[0].id
+      const entries = await listAll(
+        `${documentQuery} and '${folder}' in parents and mimeType = '${jsonMime}' and appProperties has { key='kind' and value='${revisionKind}' } and appProperties has { key='documentId' and value='${documentId}' }`,
+        documentFields,
+      )
+      const byId = new Map()
+      for (const file of entries) {
+        if (driveId(file?.id)) byId.set(file.id, file)
+      }
+      let trashedCount = 0
+      const seen = new Set()
+      for (const fileId of orderedIds) {
+        if (seen.has(fileId)) continue
+        seen.add(fileId)
+        const file = byId.get(fileId)
+        if (!file || file.ownedByMe !== true || file.trashed !== false
+          || file.mimeType !== jsonMime || !Array.isArray(file.parents) || !file.parents.includes(folder)
+          || file.appProperties?.kind !== revisionKind || file.appProperties?.documentId !== documentId) continue
+        assertSessionActive()
+        await request(`${api}/files/${encodeURIComponent(file.id)}?fields=id,trashed`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': jsonMime },
+          body: JSON.stringify({ trashed: true }),
+        })
+        evictCacheEntry(file.id)
+        trashedCount++
+      }
+      return { trashedCount }
     },
     async read(key) {
       const { file } = await locate(key)

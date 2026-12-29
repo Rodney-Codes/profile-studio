@@ -193,11 +193,11 @@ test('Stage 3C.2C: opens a schema 2 named document, preserves local autosave, ma
   expect(createdUploads[0].resume.content.name).toBe('Dana Local Edit')
   expect(createdUploads[0].portfolio).toBeNull()
 
-  // C2: Named document does not expose fixed-slot Drive photo storage.
+  // Named document uses its own document-scoped Drive photo storage (not fixed-slot).
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Portfolio' }).click()
   await page.locator('summary', { hasText: 'Profile photo' }).click()
   await page.getByRole('combobox', { name: 'Photo source' }).selectOption('drive')
-  await expect(page.getByText('Google Drive photo storage is not enabled for named documents yet.')).toBeVisible()
+  await expect(page.getByText('This draft has no saved photo. You can upload one above.')).toBeVisible()
   await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Resume' }).click()
 
   // C1: Missing/corrupted sync anchor preserves unsynced local draft and blocks Sync now.
@@ -406,7 +406,7 @@ test('named-document version history: save, duplicate check, restore confirmatio
       return route.fulfill({ json: { ids: [`gen-file-${nextId++}`] } })
     }
     if (url.pathname === '/upload/drive/v3/files' && req.method() === 'POST') {
-      const text = req.postData() || ''
+      const text = req.postDataBuffer().toString('utf8')
       const parts = text.split(/--folio-[^\r\n]+/)
       const meta = JSON.parse(parts[1].split('\r\n\r\n')[1].trim())
       const payload = parts[2].split('\r\n\r\n')[1].trim()
@@ -425,10 +425,12 @@ test('named-document version history: save, duplicate check, restore confirmatio
         return route.fulfill({ json: rec })
       }
     }
-    const mediaMatch = url.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/)
-    if (mediaMatch && url.searchParams.get('alt') === 'media') {
-      const rec = driveFiles.get(decodeURIComponent(mediaMatch[1]))
-      if (rec) return route.fulfill({ body: rec.payload, contentType: 'application/json' })
+    if (url.pathname.startsWith('/drive/v3/files/') && req.method() === 'GET') {
+      const rec = driveFiles.get(decodeURIComponent(url.pathname.split('/').at(-1)))
+      if (rec) {
+        if (url.searchParams.get('alt') === 'media') return route.fulfill({ body: rec.payload, contentType: 'application/json' })
+        return route.fulfill({ json: rec })
+      }
     }
     return route.fallback()
   })
@@ -503,4 +505,102 @@ test('named-document version history: save, duplicate check, restore confirmatio
   await expect(page.getByRole('heading', { name: 'Resume editor — Imported Versioned Resume' })).toBeVisible()
   await page.getByRole('button', { name: 'Resume versions' }).click()
   await expect(verDialog.getByRole('link', { name: 'Download PDF' })).toHaveCount(0)
+})
+
+test('named-document portfolio publishing requires synced revision and verifies review binding', async ({ page, drive }) => {
+  const { buildRevisionAppProperties, createRevisionEnvelope } = await import('../../src/revisionGraph.js')
+  const fixedProfile = { ...exampleProfile, name: 'Fixed Slot Name' }
+  drive.seed('resume-portfolio-existing', { schema: 1, profile: fixedProfile })
+
+  const docId = 'cccc1111-1111-4111-8111-111111111111'
+  const rev1 = await createRevisionEnvelope({
+    documentId: docId,
+    revisionId: 'dddd2222-2222-4222-8222-222222222222',
+    parentRevisionIds: [],
+    op: 'save',
+    name: 'Publishable Resume',
+    resume: { templateId: 'blocks', appearanceId: 'modern', content: { name: 'Publish Name', blocks: fixedProfile.blocks } },
+    portfolio: null,
+  })
+  const driveFiles = new Map([
+    ['rev-1', {
+      id: 'rev-1', name: rev1.name, mimeType: 'application/json', parents: ['folder'],
+      ownedByMe: true, trashed: false, appProperties: buildRevisionAppProperties(rev1), payload: JSON.stringify(rev1),
+    }],
+  ])
+  let nextId = 1
+  await page.route('https://www.googleapis.com/**', async route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const q = url.searchParams.get('q') || ''
+    if (url.pathname === '/drive/v3/files' && q.includes("value='folder'")) {
+      return route.fulfill({ json: { incompleteSearch: false, files: [{ id: 'folder', ownedByMe: true }] } })
+    }
+    if (url.pathname === '/drive/v3/files' && q.includes('folio-document-revision')) {
+      return route.fulfill({ json: { incompleteSearch: false, files: [...driveFiles.values()] } })
+    }
+    if (url.pathname === '/drive/v3/files/generateIds') {
+      return route.fulfill({ json: { ids: [`gen-pub-${nextId++}`] } })
+    }
+    if (url.pathname === '/upload/drive/v3/files' && req.method() === 'POST') {
+      const text = req.postDataBuffer().toString('utf8')
+      const parts = text.split(/--folio-[^\r\n]+/)
+      const meta = JSON.parse(parts[1].split('\r\n\r\n')[1].trim())
+      if (meta.appProperties?.kind === 'folio-document-revision') {
+        const payload = parts[2].split('\r\n\r\n')[1].trim()
+        const rec = { id: meta.id, name: meta.name, mimeType: 'application/json', parents: meta.parents, ownedByMe: true, trashed: false, appProperties: meta.appProperties, payload }
+        driveFiles.set(rec.id, rec)
+        return route.fulfill({ json: rec })
+      }
+    }
+    if (url.pathname.startsWith('/drive/v3/files/') && req.method() === 'GET') {
+      const rec = driveFiles.get(decodeURIComponent(url.pathname.split('/').at(-1)))
+      if (rec) {
+        if (url.searchParams.get('alt') === 'media') return route.fulfill({ body: rec.payload, contentType: 'application/json' })
+        return route.fulfill({ json: rec })
+      }
+    }
+    return route.fallback()
+  })
+  await page.route('/api/github/**', async route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { enabled: true, login: 'test-user', installed: true } })
+    if (url.pathname.endsWith('/publish')) return route.fulfill({ status: 202, json: { repo: 'folio-portfolio', sha: 'pub-sha-1', repositoryUrl: 'https://github.com/test-user/folio-portfolio' } })
+    if (url.pathname.endsWith('/status')) return route.fulfill({ json: { state: 'live', url: 'https://test-user.github.io/folio-portfolio/' } })
+    return route.fallback()
+  })
+
+  await signIn(page)
+  await page.getByRole('button', { name: 'Named resumes' }).click()
+  await page.getByRole('dialog', { name: 'Named resumes' }).getByRole('button', { name: 'Publishable Resume' }).click()
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Portfolio' }).click()
+
+  // Upload a portrait to the named document and verify it renders in the portfolio preview.
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  await page.getByText('Profile photo', { exact: true }).click()
+  await page.getByRole('combobox', { name: 'Photo source' }).selectOption('drive')
+  await page.getByLabel(/^Upload photo/).setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png1x1 })
+  await expect(page.getByRole('status').filter({ hasText: 'Photo saved.' })).toBeVisible()
+  await expect(page.frameLocator('iframe[title="Portfolio preview"]').locator('[aria-label="Profile photo"] img')).toBeVisible()
+  expect(drive.data(`portfolio-photo-doc-${docId}-original`).length).toBeGreaterThan(0)
+
+  // Edit locally without syncing -> GitHub direct publish is blocked until synced.
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Resume' }).click()
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Unsynced Publish Name')
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Portfolio' }).click()
+  await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+  const pubDialog = page.getByRole('dialog', { name: 'Publish Portfolio Website' })
+  await pubDialog.getByRole('combobox', { name: 'Destination' }).selectOption('github')
+  await pubDialog.getByRole('button', { name: /Review|Publish/i }).click()
+  await expect(pubDialog.getByText(/Sync your named resume to Google Drive before publishing/)).toBeVisible()
+  await pubDialog.getByRole('button', { name: 'Close' }).click()
+
+  // Sync now -> review and confirm publication succeed.
+  await page.getByRole('button', { name: 'Sync now' }).click()
+  await expect(page.getByText('Synced to Google Drive.')).toBeVisible()
+  await page.getByRole('button', { name: 'Publish Portfolio Website' }).click()
+  await pubDialog.getByRole('button', { name: /Review/i }).click()
+  await expect(pubDialog.getByText('Profile photo')).toBeVisible()
+  await pubDialog.getByRole('button', { name: 'Confirm publication' }).click()
+  await expect(pubDialog.getByText(/Publishing|Live/)).toBeVisible()
 })

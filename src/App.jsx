@@ -72,7 +72,6 @@ function App() {
   const [documentId, setDocumentId] = useState(() => crypto.randomUUID())
   const documents = useRef(null)
   const activeDraftKey = activeDocument ? `doc:${activeDocument.documentId}` : draft
-  const isNamedDocument = Boolean(activeDocument)
   const account = drive?.user.permissionId
   const hasLinkedIn = Boolean(linkedinProfileUrl(profile.linkedin))
   const portfolioTemplate = Object.hasOwn(portfolioTemplates, profile.portfolioTemplate) ? profile.portfolioTemplate : 'data'
@@ -122,12 +121,13 @@ function App() {
     lockWorkspace(outgoingOwner)
     setGoogleError('Your session expired. Sign in again to resume syncing.')
   }, [lockWorkspace])
-  const portrait = useDrivePortrait(drive, draft, profile.portfolioHero.photo, onDriveExpired, (store, savedDraft, references) => {
-    if (activeDocument) return false
+  const portraitScope = activeDocument ? `doc-${activeDocument.documentId}` : draft
+  const portrait = useDrivePortrait(drive, portraitScope, profile.portfolioHero.photo, onDriveExpired, (store, savedDraft, references) => {
+    const currentScope = activeDocument ? `doc-${activeDocument.documentId}` : draft
     const hero = profile.portfolioHero
-    if (activeDrive.current !== store || draft !== savedDraft || hero.photo.source !== 'drive' || hero.photo.upload || hero.photo.driveCutout) return false
+    if (activeDrive.current !== store || currentScope !== savedDraft || hero.photo.source !== 'drive' || hero.photo.upload || hero.photo.driveCutout) return false
     return saveProfile({ ...profile, portfolioHero: { ...hero, photo: { ...hero.photo, ...references } } })
-  }, sessionActive && !isNamedDocument, assertSessionActive)
+  }, sessionActive, assertSessionActive)
 
   useEffect(() => {
     const restoreView = () => setView(editorView())
@@ -767,9 +767,10 @@ function App() {
           <div className="draft-actions">
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
-            <PublishPortfolio key={`publish:${account ?? ''}:${activeDraftKey}`} account={account} draft={activeDraftKey} profile={portfolioProfile}
+            <PublishPortfolio key={`publish:${account ?? ''}:${activeDraftKey}`} account={account} draft={activeDraftKey}
+              store={drive} document={activeDocument} profileText={JSON.stringify(profile)} profile={portfolioProfile}
               sessionActive={sessionActive} assertSessionActive={assertSessionActive}
-              getPreviewData={getPreviewData} uploadedPortrait={isNamedDocument ? undefined : portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
+              getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
           </div>
           <details className="resume-design-picker">
             <summary>Portfolio templates <small>{templateLabel}</small></summary>
@@ -782,7 +783,7 @@ function App() {
             </fieldset>
           </details>
           {portfolioProfile.resumeCompilation ? <PortfolioEditor key={`${activeDraftKey}:${portfolioTemplate}`} profile={portfolioProfile} update={update}
-            photoStorage={isNamedDocument ? { disabledReason: 'Google Drive photo storage is not enabled for named documents yet.' } : { store: drive, draft, portrait, onExpired: onDriveExpired, assertSessionActive }}
+            photoStorage={{ store: drive, draft: portraitScope, portrait, onExpired: onDriveExpired, assertSessionActive }}
             selection={editorSelection} onSelect={key => setPreviewSelection({ key })} />
             : <p className="compile-message">Add your name and some resume content to start your portfolio.</p>}
         </div>

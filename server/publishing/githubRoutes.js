@@ -192,6 +192,7 @@ export function createGithubRoutes(env) {
       if (route === 'callback') return returnToStudio(true)
       return json(response, error.status || 502, {
         error: error.status ? error.message : 'GitHub could not be reached. Try again.',
+        ...(error.sha ? { sha: error.sha, repo: error.repo, repositoryUrl: error.repositoryUrl } : {}),
       })
     }
   }

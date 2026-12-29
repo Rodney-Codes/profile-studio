@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import ResumeFrame from './ResumeFrame'
 import PortfolioFrame from './PortfolioFrame'
+import DraftConflictReview from './DraftConflictReview'
 import { isDriveDraft, preparePortfolio } from './profileDrafts'
 import {
+  cleanupOrphanedLocalSyncAnchors,
   createNamedDocument,
   deleteNamedDocument,
   duplicateNamedDocument,
   groupRevisionDocuments,
   importFixedSlotAsNamedDocument,
+  loadNamedDocumentConflictHeads,
+  permanentlyDeleteNamedDocument,
   renameNamedDocument,
+  resolveNamedDocumentConflict,
   restoreNamedDocument,
 } from './namedDocumentSync'
 import { createPendingRevisionStore } from './pendingRevisionStore'
@@ -46,6 +51,8 @@ export default function NamedDocuments({
   const [renamingId, setRenamingId] = useState(null)
   const [renameValue, setRenameValue] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+  const [confirmPermanentDeleteId, setConfirmPermanentDeleteId] = useState(null)
+  const [conflictState, setConflictState] = useState(null)
 
   useEffect(() => {
     if (dialog.current.open) heading.current.focus()
@@ -70,9 +77,19 @@ export default function NamedDocuments({
     setList(null)
     setRenamingId(null)
     setConfirmDeleteId(null)
+    setConfirmPermanentDeleteId(null)
+    setConflictState(null)
     return run(async () => {
       const listed = await store.listNamedDocuments({ includeRevisions: true })
       const revisions = groupRevisionDocuments(listed.folder, listed.revisionRecords ?? [])
+      const account = store.user?.permissionId
+      if (account) {
+        const knownIds = new Set([
+          ...revisions.documents.map(doc => doc.documentId),
+          ...revisions.deletedDocuments.map(doc => doc.documentId),
+        ])
+        cleanupOrphanedLocalSyncAnchors(account, knownIds)
+      }
       return {
         documents: listed.documents,
         unavailable: listed.unavailable,
@@ -192,6 +209,83 @@ export default function NamedDocuments({
       assertSessionActive()
       await restoreNamedDocument({ store, documentId: doc.documentId, assertSessionActive })
     }, () => { void refresh() })
+  }
+
+  function openConflictResolution(doc) {
+    if (!sessionActive) return
+    return run(async () => {
+      assertSessionActive()
+      const localCheck = checkLocalNamedDraftState?.(doc.documentId, doc.head?.revisionId ?? null)
+      if (localCheck?.blocked) throw new Error(localCheck.reason)
+      const loaded = await loadNamedDocumentConflictHeads({
+        store,
+        documentId: doc.documentId,
+        folder: doc.folder,
+        assertSessionActive,
+      })
+      return { doc, ...loaded }
+    }, loaded => setConflictState(loaded))
+  }
+
+  function isInterruptedTombstone(doc) {
+    const graph = doc?.graph
+    return graph?.status === 'incomplete'
+      && graph.heads.length > 0
+      && graph.heads.every(head => head.op === 'tombstone')
+      && graph.unavailable.length === 0
+      && !graph.hasCycle
+      && graph.selfReferences.length === 0
+      && graph.crossDocumentParents.length === 0
+      && graph.duplicateRevisions.length === 0
+      && graph.missingAncestors.length > 0
+  }
+
+  function isSupportedConflict(doc) {
+    const graph = doc?.graph
+    if (!graph) return false
+    if (graph.status === 'fork') return graph.heads.length === 2 && graph.heads.every(head => head.op !== 'tombstone')
+    if (graph.status === 'tombstone-conflict') return graph.heads.filter(head => head.op !== 'tombstone').length === 1
+    return false
+  }
+
+  function applyConflictResolution(resolution, resolvedProfile) {
+    if (!sessionActive || !conflictState) return
+    const { doc, heads } = conflictState
+    const expectedParentRevisionIds = heads.map(head => head.revisionId)
+    const targetHead = heads.find(head => head.op !== 'tombstone') ?? heads[0]
+    const profileToSave = resolvedProfile ?? targetHead.profile
+    return run(async () => {
+      assertSessionActive()
+      return resolveNamedDocumentConflict({
+        store,
+        documentId: doc.documentId,
+        expectedParentRevisionIds,
+        resolution,
+        name: targetHead.name || doc.name,
+        profile: profileToSave,
+        includePortfolio: Boolean(profileToSave.portfolioTemplate || heads.some(head => head.envelope.portfolio !== null)),
+        assertSessionActive,
+      })
+    }, result => {
+      setConflictState(null)
+      if (resolution === 'delete' && activeDocument?.documentId === doc.documentId) {
+        onDocumentDeleted?.(doc.documentId)
+      } else if (resolution === 'save' && activeDocument?.documentId === doc.documentId) {
+        onOpenDocument?.(result.envelope)
+      }
+      void refresh()
+    })
+  }
+
+  function handlePermanentDelete(doc) {
+    if (!sessionActive) return
+    return run(async () => {
+      assertSessionActive()
+      await permanentlyDeleteNamedDocument({ store, documentId: doc.documentId, assertSessionActive })
+    }, () => {
+      setConfirmPermanentDeleteId(null)
+      void refresh()
+    })
   }
 
   function openRevision(doc) {
@@ -314,6 +408,26 @@ export default function NamedDocuments({
           </>}
           <section className="named-documents-section" aria-labelledby="named-your-resumes-heading">
             <h3 id="named-your-resumes-heading">Your resumes</h3>
+            {conflictState && <div className="named-documents-conflict" aria-labelledby="named-conflict-heading">
+              <h4 id="named-conflict-heading">Resolve conflict: {conflictState.doc.name}</h4>
+              {conflictState.graph.status === 'tombstone-conflict' ? <>
+                <p>This resume was deleted in one session and edited in another ({conflictState.heads.length} conflicting heads).</p>
+                <div className="publish-actions">
+                  <button type="button" className="editor-action" disabled={busy} onClick={() => applyConflictResolution('save')}>Keep edited version</button>
+                  <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => applyConflictResolution('delete')}>Confirm deletion</button>
+                  <button type="button" className="text-button" disabled={busy} onClick={() => setConflictState(null)}>Cancel</button>
+                </div>
+              </> : <>
+                <p>Multiple concurrent revisions exist ({conflictState.heads.length} heads). Choose which changes to keep.</p>
+                <DraftConflictReview
+                  device={conflictState.heads[0].profile}
+                  drive={conflictState.heads[1].profile}
+                  busy={busy}
+                  onApply={merged => applyConflictResolution('save', merged)}
+                />
+                <button type="button" className="text-button" disabled={busy} onClick={() => setConflictState(null)}>Cancel</button>
+              </>}
+            </div>}
             {!list.documents.length && !list.revisionDocs?.length && !list.unavailable && <p className="named-documents-empty">No named resumes found.</p>}
             {list.unavailable > 0 && <p className="named-documents-status" role="status">Some saved records could not be listed safely.</p>}
             {list.revisionDocs?.length > 0 && <ul className="named-documents-list">{list.revisionDocs.map(doc => <li className="named-documents-row" key={doc.documentId}>
@@ -335,14 +449,26 @@ export default function NamedDocuments({
                       {doc.name}
                     </button>
                   ) : (
-                    <span className="named-documents-unavailable">{doc.name} · <small>{doc.graph.status === 'fork' || doc.graph.status === 'tombstone-conflict'
-                      ? 'Sync conflict' : doc.graph.status === 'incomplete' ? 'Incomplete history' : 'Unavailable'}</small></span>
+                    <span className="named-documents-unavailable">{doc.name} · <small>{isInterruptedTombstone(doc)
+                      ? 'Interrupted deletion'
+                      : (doc.graph.status === 'fork' || doc.graph.status === 'tombstone-conflict')
+                        ? (isSupportedConflict(doc) ? 'Sync conflict' : 'Multi-way conflict (resolve manually)')
+                        : doc.graph.status === 'incomplete' ? 'Incomplete history' : 'Unavailable'}</small></span>
                   )}
                   {list.revisionDocs.some(other => other !== doc && other.name === doc.name) &&
                     <small className="named-documents-id">{doc.documentId}</small>}
                 </div>
-                {doc.graph.status === 'clean' && sessionActive && <div className="named-documents-row-actions">
-                  {confirmDeleteId === doc.documentId ? <>
+                {(doc.graph.status === 'clean' || isSupportedConflict(doc) || isInterruptedTombstone(doc)) && sessionActive && <div className="named-documents-row-actions">
+                  {isInterruptedTombstone(doc) ? (
+                    confirmPermanentDeleteId === doc.documentId ? <>
+                      <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => handlePermanentDelete(doc)}>Confirm permanent delete</button>
+                      <button type="button" className="text-button" disabled={busy} onClick={() => setConfirmPermanentDeleteId(null)}>Cancel</button>
+                    </> : (
+                      <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => setConfirmPermanentDeleteId(doc.documentId)}>Delete permanently</button>
+                    )
+                  ) : isSupportedConflict(doc) ? (
+                    <button type="button" className="text-button" disabled={busy} onClick={() => openConflictResolution(doc)}>Resolve conflict</button>
+                  ) : confirmDeleteId === doc.documentId ? <>
                     <small className="named-documents-note">Hosted sites remain intact.</small>
                     <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => handleDelete(doc)}>Confirm delete</button>
                     <button type="button" className="text-button" disabled={busy} onClick={() => setConfirmDeleteId(null)}>Cancel</button>
@@ -372,7 +498,13 @@ export default function NamedDocuments({
               <ul className="named-documents-list">{list.deletedDocs.map(doc => <li className="named-documents-row" key={doc.documentId}>
                 <span className="named-documents-title">{doc.name}</span>
                 {sessionActive && <div className="named-documents-row-actions">
-                  <button type="button" className="text-button" disabled={busy} onClick={() => handleRestore(doc)}>Restore</button>
+                  {confirmPermanentDeleteId === doc.documentId ? <>
+                    <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => handlePermanentDelete(doc)}>Confirm permanent delete</button>
+                    <button type="button" className="text-button" disabled={busy} onClick={() => setConfirmPermanentDeleteId(null)}>Cancel</button>
+                  </> : <>
+                    <button type="button" className="text-button" disabled={busy} onClick={() => handleRestore(doc)}>Restore</button>
+                    <button type="button" className="text-button named-documents-danger" disabled={busy} onClick={() => setConfirmPermanentDeleteId(doc.documentId)}>Delete permanently</button>
+                  </>}
                 </div>}
               </li>)}</ul>
             </details>

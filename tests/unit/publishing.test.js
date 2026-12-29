@@ -61,6 +61,28 @@ test('GitHub rejects a repo owned by someone else or managed outside Folio Studi
   }
 })
 
+test('F9: GitHub workflow dispatch failure preserves committed SHA and repo metadata', async () => {
+  const user = { id: 17, login: 'test-user' }
+  const github = async (endpoint, options = {}) => {
+    if (endpoint === '/repos/test-user/portfolio') return null
+    if (endpoint === '/user/repos') {
+      return { description: options.data.description, owner: user, private: false, default_branch: 'main', html_url: 'https://github.com/test-user/portfolio' }
+    }
+    if (endpoint.endsWith('/git/ref/heads/main')) return { object: { sha: 'head-1' } }
+    if (endpoint.endsWith('/git/commits/head-1')) return { sha: 'head-1', tree: { sha: 'tree-0' } }
+    if (endpoint.endsWith('/git/blobs')) return { sha: 'blob-1' }
+    if (endpoint.endsWith('/git/trees')) return { sha: 'tree-1' }
+    if (endpoint.endsWith('/git/commits')) return { sha: 'commit-1' }
+    if (endpoint.endsWith('/pages')) return { build_type: 'workflow' }
+    if (endpoint.endsWith('/dispatches')) throw Object.assign(new Error('Actions disabled'), { status: 403 })
+    return null
+  }
+  await assert.rejects(
+    publishToGithub(github, user, 'portfolio', siteFiles),
+    err => err.status === 502 && err.sha === 'commit-1' && err.repo === 'portfolio' && err.repositoryUrl === 'https://github.com/test-user/portfolio',
+  )
+})
+
 test('GitHub reports queued, failed, and successful workflow deployments', async () => {
   for (const [status, conclusion, expected] of [
     ['in_progress', null, 'publishing'],

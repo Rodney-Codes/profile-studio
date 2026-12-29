@@ -356,3 +356,289 @@ export async function syncNamedDocument({
   })
   return { status: 'synced', envelope: writeResult.envelope, file: writeResult.file }
 }
+
+export function cleanupOrphanedLocalSyncAnchors(account, knownDocumentIds) {
+  if (!account || !(knownDocumentIds instanceof Set)) return 0
+  let removed = 0
+  const prefix = `folio-sync:${account}:doc:`
+  try {
+    const toRemove = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key || !key.startsWith(prefix)) continue
+      const documentId = key.slice(prefix.length)
+      if (!documentId || knownDocumentIds.has(documentId)) continue
+      const draftKey = `folio-draft:google:${account}:doc:${documentId}`
+      if (localStorage.getItem(draftKey) === null) toRemove.push(key)
+    }
+    for (const key of toRemove) {
+      localStorage.removeItem(key)
+      removed++
+    }
+  } catch {
+    return removed
+  }
+  return removed
+}
+
+export async function permanentlyDeleteNamedDocument({
+  store,
+  documentId,
+  pendingStore = createPendingRevisionStore(),
+  assertSessionActive,
+}) {
+  assertSessionActive()
+  const account = store.user?.permissionId
+  if (!account) throw new Error('Account identity is required to delete a document.')
+  // Fail closed if an unresolved or corrupted pending write exists.
+  const pending = pendingStore.read(account, documentId)
+  if (pending) {
+    throw new Error('Finish or reconcile the pending save before permanently deleting this document.')
+  }
+  const { records } = await store.listRevisionDocuments({ documentId })
+  const graph = analyzeRevisionGraph(records, { documentId })
+  const isCleanTombstone = graph.status === 'deleted'
+  const isInterruptedTombstoneCleanup = graph.status === 'incomplete'
+    && graph.heads.length > 0
+    && graph.heads.every(head => head.op === 'tombstone')
+    && !records.some(record => record.malformed)
+    && graph.unavailable.length === 0
+    && !graph.hasCycle
+    && graph.selfReferences.length === 0
+    && graph.crossDocumentParents.length === 0
+    && graph.duplicateRevisions.length === 0
+    && graph.missingAncestors.length > 0
+  if (!isCleanTombstone && !isInterruptedTombstoneCleanup) {
+    throw new Error('Only a cleanly deleted document can be permanently removed.')
+  }
+  const tombstoneHead = graph.heads[0]
+  const localState = checkLocalNamedDraftState(documentId, account, tombstoneHead?.revisionId ?? null)
+  if (localState.blocked || localState.hasUnsynced) {
+    throw new Error(localState.reason || 'This deleted resume has unsynced or unverifiable local edits. Resolve or clear them before permanently deleting.')
+  }
+  const tombstoneFileIds = new Set(graph.heads.map(head => head.file?.id).filter(Boolean))
+  const result = await store.trashNamedDocumentAssets(documentId, { tombstoneFileIds, assertSessionActive })
+  pendingStore.clear(account, documentId)
+  try {
+    localStorage.removeItem(`folio-draft:google:${account}:doc:${documentId}`)
+    localStorage.removeItem(`folio-sync:${account}:doc:${documentId}`)
+  } catch { /* Best-effort local cleanup after confirmed Drive trash. */ }
+  return { status: 'trashed', ...result }
+}
+
+export async function verifyNamedDocumentForPublishing({
+  store,
+  documentId,
+  expectedRevisionId,
+  pendingStore = createPendingRevisionStore(),
+  assertSessionActive,
+}) {
+  assertSessionActive()
+  if (!store?.user?.permissionId) {
+    throw new Error('Sign in with Google before publishing this named resume.')
+  }
+  const pending = pendingStore.read(store.user.permissionId, documentId)
+  if (pending) {
+    throw new Error('Finish or reconcile the pending Drive save before publishing.')
+  }
+  const { records } = await store.listRevisionDocuments({ documentId })
+  const graph = analyzeRevisionGraph(records, { documentId })
+  if (graph.status === 'incomplete' || graph.status === 'corrupted') {
+    throw new Error('Drive history is incomplete or unavailable. Refresh and resolve before publishing.')
+  }
+  if (graph.status === 'fork' || graph.status === 'tombstone-conflict') {
+    throw new Error('This document has conflicting changes on Drive. Resolve before publishing.')
+  }
+  if (graph.status === 'deleted') {
+    throw new Error('This document was deleted on Drive and cannot be published.')
+  }
+  if (graph.status !== 'clean' || graph.heads.length !== 1) {
+    throw new Error('This document is not in a clean publishable state on Drive.')
+  }
+  if (graph.heads[0].revisionId !== expectedRevisionId) {
+    throw new Error('Drive has a newer revision for this document. Reopen and review before publishing.')
+  }
+  return graph.heads[0]
+}
+
+export async function loadNamedDocumentConflictHeads({
+  store,
+  documentId,
+  folder,
+  pendingStore = createPendingRevisionStore(),
+  assertSessionActive,
+}) {
+  assertSessionActive()
+  await store.reconcilePendingRevision(documentId, pendingStore, { assertSessionActive })
+  const { records } = await store.listRevisionDocuments({ documentId })
+  const graph = analyzeRevisionGraph(records, { documentId })
+  if (graph.status !== 'fork' && graph.status !== 'tombstone-conflict') {
+    throw new Error('This document no longer has an unresolved conflict.')
+  }
+  if (graph.status === 'fork' && (graph.heads.length !== 2 || graph.heads.some(head => head.op === 'tombstone'))) {
+    throw new Error('This resume has more than two conflicting versions and cannot be merged automatically.')
+  }
+  if (graph.status === 'tombstone-conflict' && graph.heads.filter(head => head.op !== 'tombstone').length !== 1) {
+    throw new Error('This conflict has multiple edited versions alongside a deletion and cannot be resolved automatically.')
+  }
+  const heads = []
+  for (const head of graph.heads) {
+    if (!head.file) throw new Error('A conflicting revision is missing its Drive file.')
+    const { envelope } = await store.readRevisionRecord(head.file, folder)
+    heads.push({
+      revisionId: envelope.revisionId,
+      op: envelope.op,
+      name: envelope.name,
+      envelope,
+      profile: revisionEnvelopeToProfile(envelope),
+    })
+  }
+  return { graph, heads }
+}
+
+export async function resolveNamedDocumentConflict({
+  store,
+  documentId,
+  expectedParentRevisionIds,
+  resolution = 'save',
+  name,
+  profile,
+  includePortfolio = false,
+  pendingStore = createPendingRevisionStore(),
+  assertSessionActive,
+}) {
+  assertSessionActive()
+  if (!Array.isArray(expectedParentRevisionIds) || expectedParentRevisionIds.length < 2) {
+    throw new Error('Reviewed conflict heads are required before resolving.')
+  }
+  await store.reconcilePendingRevision(documentId, pendingStore, { assertSessionActive })
+  const { records } = await store.listRevisionDocuments({ documentId })
+  const graph = analyzeRevisionGraph(records, { documentId })
+  if (graph.status !== 'fork' && graph.status !== 'tombstone-conflict') {
+    throw new Error('This document no longer has an unresolved conflict.')
+  }
+  if (graph.status === 'fork' && (graph.heads.length !== 2 || graph.heads.some(head => head.op === 'tombstone'))) {
+    throw new Error('This resume has more than two conflicting versions and cannot be merged automatically.')
+  }
+  if (graph.status === 'tombstone-conflict' && graph.heads.filter(head => head.op !== 'tombstone').length !== 1) {
+    throw new Error('This conflict has multiple edited versions alongside a deletion and cannot be resolved automatically.')
+  }
+  const parentRevisionIds = graph.heads.map(head => head.revisionId)
+  const expectedSorted = [...new Set(expectedParentRevisionIds)].sort()
+  const actualSorted = [...new Set(parentRevisionIds)].sort()
+  if (expectedSorted.length !== actualSorted.length
+    || expectedSorted.some((id, index) => id !== actualSorted[index])) {
+    throw new Error('The conflicting versions changed on Drive while this review was open. Refresh and review the updated conflict.')
+  }
+  const { resume, portfolio } = profileToRevisionParts(profile, {
+    includePortfolio: resolution === 'delete' ? false : includePortfolio,
+  })
+  const envelope = await createRevisionEnvelope({
+    documentId,
+    parentRevisionIds,
+    op: resolution === 'delete' ? 'tombstone' : 'save',
+    name: name.trim(),
+    resume,
+    portfolio: resolution === 'delete' ? null : portfolio,
+  })
+  const writeResult = await store.writeImmutableRevision({
+    documentId,
+    envelope,
+    pendingStore,
+    assertSessionActive,
+  })
+  return { status: 'resolved', envelope: writeResult.envelope, file: writeResult.file }
+}
+
+export async function compactNamedDocumentRevisions({
+  store,
+  documentId,
+  keepRecent = 10,
+  triggerCount = 20,
+  pendingStore = createPendingRevisionStore(),
+  assertSessionActive,
+}) {
+  assertSessionActive()
+  const account = store.user?.permissionId
+  if (!account) throw new Error('Account identity is required to compact revision history.')
+  if (pendingStore.read(account, documentId)) {
+    throw new Error('Finish or reconcile the pending save before compacting revision history.')
+  }
+  const { folder, records } = await store.listRevisionDocuments({ documentId })
+  const graph = analyzeRevisionGraph(records, { documentId })
+  if (graph.status !== 'clean' || graph.heads.length !== 1 || graph.heads[0].op === 'tombstone') {
+    throw new Error('Revision compaction requires a complete, clean, single-head history.')
+  }
+  const head = graph.heads[0]
+  const localState = checkLocalNamedDraftState(documentId, account, head.revisionId)
+  if (localState.blocked || localState.hasUnsynced) {
+    throw new Error('Sync or resolve unsynced local edits before compacting revision history.')
+  }
+  if (head.op !== 'checkpoint' && records.length < triggerCount) {
+    return { status: 'skipped', reason: 'below-threshold', count: records.length }
+  }
+
+  let checkpointRevisionId = head.revisionId
+  let checkpointOf = head.checkpointOf
+  if (head.op !== 'checkpoint') {
+    const { envelope: headEnvelope } = await store.readRevisionRecord(head.file, folder)
+    const checkpointEnvelope = await createRevisionEnvelope({
+      documentId,
+      parentRevisionIds: [],
+      op: 'checkpoint',
+      checkpointOf: headEnvelope.revisionId,
+      name: headEnvelope.name,
+      resume: headEnvelope.resume,
+      portfolio: headEnvelope.portfolio,
+    })
+    const writeResult = await store.writeImmutableRevision({
+      documentId,
+      envelope: checkpointEnvelope,
+      pendingStore,
+      assertSessionActive,
+    })
+    checkpointRevisionId = writeResult.envelope.revisionId
+    checkpointOf = headEnvelope.revisionId
+    try {
+      const anchorKey = `folio-sync:${account}:doc:${documentId}`
+      const anchorRaw = localStorage.getItem(anchorKey)
+      if (anchorRaw !== null) {
+        const anchor = JSON.parse(anchorRaw)
+        if (anchor?.revisionId === headEnvelope.revisionId) {
+          localStorage.setItem(anchorKey, JSON.stringify({
+            ...anchor,
+            revisionId: checkpointRevisionId,
+            revisionHash: writeResult.envelope.revisionHash,
+          }))
+        }
+      }
+    } catch { /* Best-effort anchor refresh after verified checkpoint write. */ }
+  }
+
+  const orderedChain = []
+  const seen = new Set([checkpointRevisionId])
+  let cursorId = checkpointOf
+  while (cursorId && !seen.has(cursorId)) {
+    seen.add(cursorId)
+    const node = graph.revisions.get(cursorId)
+    if (!node) break
+    orderedChain.push(node)
+    cursorId = node.op === 'checkpoint' ? node.checkpointOf : node.parentRevisionIds?.[0]
+  }
+  const extraSuperseded = []
+  for (const [revId, node] of graph.revisions.entries()) {
+    if (revId !== checkpointRevisionId && !seen.has(revId) && graph.supersededIds.has(revId)) {
+      extraSuperseded.push(node)
+    }
+  }
+  const toTrash = [...extraSuperseded, ...orderedChain.slice(keepRecent).reverse()]
+  const fileIds = toTrash.map(node => node.file?.id).filter(Boolean)
+  if (!fileIds.length) return { status: 'compacted', checkpointRevisionId, trashedCount: 0 }
+  try {
+    const { trashedCount } = await store.trashRevisionFiles(documentId, fileIds, { assertSessionActive })
+    return { status: 'compacted', checkpointRevisionId, trashedCount }
+  } catch (error) {
+    if (error?.code === 'expired') throw error
+    return { status: 'partial', checkpointRevisionId, trashedCount: 0 }
+  }
+}
