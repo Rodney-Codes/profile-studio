@@ -2,7 +2,7 @@
 
 This document is the **authoritative Product Single Source of Truth (SSOT)** for Folio Studio's product scope, user-facing behavior, and approved product decisions. Consult it before proposing behavioral changes or revisiting settled decisions. The [engineering plan](engineering-plan.md) records technical implementation details, engineering milestones, and technical blockers. The [competitive research](research/competitive-analysis/README.md) remains historical evidence.
 
-Folio Studio is pre-release and has no external users. Obsolete portfolio-only Experience entries and overrides are discontinued without a dedicated migration.
+Folio Studio is released for personal use on its [Render URL](https://profile-studio-nwz9.onrender.com/). Obsolete portfolio-only Experience entries and overrides are discontinued without a dedicated migration.
 
 ## Product and document model
 
@@ -72,7 +72,6 @@ Folio Studio must remain lightweight, storage-efficient, responsive, and maintai
 | Category | Current status |
 | --- | --- |
 | **Approved & implemented** | Resume-first editor, browser-generated A4 PDF parity, PDF import, Linked/Custom/Hidden portfolio modes, structured Experience, public-allowlist review, ZIP export, GitHub Pages publishing, Cloudflare Pages publishing (optional/candidate for separate retirement), account-scoped local draft retention and recovery, fixed-slot (`existing`/`blank`) Drive sync with 1000 ms autosync, 5-version manual resume history, and `sessionStorage`-backed tab session with workspace lock on sign-out/expiry. |
-| **Approved & partially implemented** | Named documents: Stage 3C.1 read-only discovery and preview are implemented; `existing`/`blank` legacy slots remain active alongside it. |
-| **Approved & planned** | Stage 3C.2+ immutable `schema: 2` named-document writes (manual **Sync now**), conflict-fork resolution, rename/copy/tombstone delete, fixed-slot import, and same-browser Web Locks + `BroadcastChannel` session coordination. |
-| **Explicitly deferred** | Periodic automatic cloud synchronization for named documents; automatic revision pruning/retention compaction; multi-device live locking; cross-document inheritance. |
-| **Unverified / pending separate decision** | Separate Cloudflare Pages retirement proposal (preserving GitHub Pages and general-purpose ZIP export); whether legacy fixed-slot 1000 ms `autoSync` should stay until fixed slots are retired. |
+| **Named documents implemented** | Immutable `schema: 2` storage with manual **Sync now**, conflict resolution, rename/copy/recoverable delete and restore, document-scoped portraits and saved versions, publishing, and same-browser Web Locks + `BroadcastChannel` coordination. Legacy slots remain active alongside named documents and can be copied using the existing import action. |
+| **Explicitly deferred** | Periodic automatic cloud synchronization for named documents, multi-device live locking, and cross-document inheritance. Sync revision compaction is implemented and inactive in normal synchronization. |
+| **Deferred maintenance** | Keep sync revision compaction inactive and legacy fixed slots available. Keep Cloudflare Pages available as an optional publishing provider. Custom-domain restoration is deferred. |
