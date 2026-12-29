@@ -17,7 +17,7 @@ function isTypingField(element) {
     element.matches('textarea:not([readonly]), input:not([readonly]):is([type="text"], [type="email"], [type="url"], [type="tel"], [type="search"], [type="number"], :not([type]))'))
 }
 
-export default function DrivePanel({ store, draft, profile, hasSavedDraft, onReplace, onRestore, onExpired, showVersions, normalizeProfile }) {
+export default function DrivePanel({ store, draft, profile, hasSavedDraft, onReplace, onRestore, onExpired, showVersions, normalizeProfile, sessionActive, assertSessionActive, trackWrite }) {
   const dialog = useRef(null)
   const working = useRef(false)
   const [showConflict, setShowConflict] = useState(false)
@@ -38,6 +38,10 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
 
   function report(cause) {
     if (cause.code === 'expired') onExpired(store)
+    if (cause.code === 'inactive-session') {
+      setError(cause.message)
+      return
+    }
     setPaused(true)
     setError(cause.message)
   }
@@ -58,13 +62,16 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
   async function syncDraft(data, expected) {
     let revision = expected
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      assertSessionActive()
       try {
         return await store.write(draftKey, data, revision)
       } catch (cause) {
         if (cause.code !== 'conflict') throw cause
+        assertSessionActive()
         const remote = await store.read(draftKey)
         if (remote && JSON.stringify(remote.data) === JSON.stringify(data)) return remote
         if (!hasSameContents(remote, revision)) {
+          assertSessionActive()
           setConflict(remote ?? { deleted: true })
           setPaused(true)
           return null
@@ -76,47 +83,57 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
   }
 
   async function writeDraft(expected, resolved) {
-    try {
-      const next = resolved ?? profile
-      const record = await syncDraft({ schema: 1, profile: next }, expected)
-      if (!record) return
-      const saved = resolved ? onReplace(resolved) : next
-      if (!saved) throw new Error('The draft was saved to Drive, but this browser could not save a local copy.')
-      const local = JSON.stringify(saved)
-      await saveAnchor(anchorKey, record, local, account)
-      setBaseline({ record, local })
-      setConflict(null)
-      setPaused(false)
-      setStatus('Draft synced.')
-    } catch (cause) {
-      report(cause)
-    } finally {
-      finishWork()
-    }
+    const operation = (async () => {
+      try {
+        assertSessionActive()
+        const next = resolved ?? profile
+        const record = await syncDraft({ schema: 1, profile: next }, expected)
+        if (!record) return
+        assertSessionActive()
+        const saved = resolved ? onReplace(resolved) : next
+        if (!saved) throw new Error('The draft was saved to Drive, but this browser could not save a local copy.')
+        const local = JSON.stringify(saved)
+        assertSessionActive()
+        await saveAnchor(anchorKey, record, local, account)
+        setBaseline({ record, local })
+        setConflict(null)
+        setPaused(false)
+        setStatus('Draft synced.')
+      } catch (cause) {
+        report(cause)
+      } finally {
+        finishWork()
+      }
+    })()
+    trackWrite?.(operation)
+    return operation
   }
 
   function syncNow() {
+    if (!sessionActive) return
     if (conflict) return openConflict()
     if (!baseline || (baseline.record && baseline.local === profileText)) return checkDrive()
     if (beginWork()) return writeDraft(baseline.record)
   }
 
   const autoSync = useEffectEvent(() => {
-    if (!conflict && !paused && baseline && baseline.local !== profileText && beginWork()) {
+    if (sessionActive && !conflict && !paused && baseline && baseline.local !== profileText && beginWork()) {
       void writeDraft(baseline.record)
     }
   })
   useEffect(() => {
-    if (!store || !baseline || busy || paused || conflict || baseline.local === profileText) return
+    if (!store || !sessionActive || !baseline || busy || paused || conflict || baseline.local === profileText) return
     const timer = setTimeout(() => { void autoSync() }, 1000)
     return () => clearTimeout(timer)
-  }, [store, baseline, profileText, busy, paused, conflict])
+  }, [store, sessionActive, baseline, profileText, busy, paused, conflict])
 
   async function acceptRemote(remote) {
+    assertSessionActive()
     if (!isDraft(remote?.data)) throw new Error('The saved draft is unavailable or uses an unsupported format.')
     const loaded = onReplace(remote.data.profile)
     if (!loaded) throw new Error('The browser could not save the draft.')
     const local = JSON.stringify(loaded)
+    assertSessionActive()
     await saveAnchor(anchorKey, remote, local, account)
     setBaseline({ record: remote, local })
     setConflict(null)
@@ -146,6 +163,7 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
       return
     }
     if (remote) {
+      assertSessionActive()
       await saveAnchor(anchorKey, remote, profileText, account)
       if (active()) setStatus('Draft synced.')
     }
@@ -204,15 +222,17 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
   }, [conflict])
 
   function resolveConflict(merged) {
-    if (!beginWork()) return
+    if (!sessionActive || !beginWork()) return
     return writeDraft(conflict.deleted ? null : conflict, merged)
   }
 
   async function checkDrive() {
-    if (!beginWork()) return
+    if (!sessionActive || !beginWork()) return
     try {
+      assertSessionActive()
       const remote = await store.read(draftKey)
       const history = await store.read(`resume-history-${draft}`)
+      assertSessionActive()
       if (!baseline) {
         if (remote && !isDraft(remote.data)) throw new Error('The saved draft uses an unsupported format.')
         await openStorage(remote, history)
@@ -226,7 +246,10 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
       }
       if (remote && (remote.id !== baseline?.record?.id || remote.version !== baseline?.record?.version)) {
         if (hasSameContents(remote, baseline.record)) {
-          if (baseline.local !== null) await saveAnchor(anchorKey, remote, baseline.local, account)
+          if (baseline.local !== null) {
+            assertSessionActive()
+            await saveAnchor(anchorKey, remote, baseline.local, account)
+          }
           setBaseline({ ...baseline, record: remote })
           setPaused(false)
           setStatus('Checked for changes.')
@@ -244,23 +267,32 @@ export default function DrivePanel({ store, draft, profile, hasSavedDraft, onRep
   }
 
   async function saveVersion() {
-    if (!store || !beginWork()) return
-    try {
-      const snapshot = resumeSnapshot(profile)
-      const { createResumePdf } = await import('./createResumePdf')
-      const pdf = await createResumePdf(profile)
-      const result = await saveResumeVersion(store, draft, pdf, snapshot)
-      setVersions(result.versions)
-      setStatus(result.duplicate ? 'This version is already saved.' : 'Resume version saved.')
-    } catch (cause) {
-      if (cause.code === 'expired') onExpired(store)
-      setError(cause.message)
-    } finally {
-      finishWork()
-    }
+    if (!store || !sessionActive || !beginWork()) return
+    const operation = (async () => {
+      try {
+        assertSessionActive()
+        const snapshot = resumeSnapshot(profile)
+        const { createResumePdf } = await import('./createResumePdf')
+        const pdf = await createResumePdf(profile)
+        assertSessionActive()
+        const result = await saveResumeVersion(store, draft, pdf, snapshot, { assertSessionActive })
+        setVersions(result.versions)
+        setStatus(result.duplicate ? 'This version is already saved.' : 'Resume version saved.')
+      } catch (cause) {
+        if (cause.code === 'expired') onExpired(store)
+        setError(cause.message)
+      } finally {
+        finishWork()
+      }
+    })()
+    trackWrite?.(operation)
+    return operation
   }
 
   function restore(version) {
+    if (!sessionActive) return
+    try { assertSessionActive() }
+    catch (cause) { setError(cause.message); return }
     if (onRestore(version.snapshot)) {
       setStatus('Resume restored in the editor. Publish when you want it to go live.')
       setError('')

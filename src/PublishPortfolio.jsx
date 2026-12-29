@@ -6,7 +6,7 @@ import { portfolioPublicationReview } from './portfolioPublicationReview'
 
 const resumePrivacyNotice = 'The downloadable resume may contain information that is hidden on your portfolio website.'
 
-export default function PublishPortfolio({ account = '', draft, profile, getPreviewData, uploadedPortrait, previewHref }) {
+export default function PublishPortfolio({ account = '', draft, profile, getPreviewData, uploadedPortrait, previewHref, sessionActive, assertSessionActive }) {
   const dialog = useRef(null)
   const reviewHeading = useRef(null)
   const reviewButton = useRef(null)
@@ -145,6 +145,7 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
 
   async function prepareReview(event) {
     event.preventDefault()
+    if (!sessionActive) return
     if (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing')) return
     setError('')
     setExported(false)
@@ -181,7 +182,8 @@ export default function PublishPortfolio({ account = '', draft, profile, getPrev
   }
 
   async function confirmPublication() {
-    if (!review || exporting) return
+    if (!review || exporting || !sessionActive) return
+    try { assertSessionActive() } catch (cause) { setError(cause.message); return }
     if (review.account !== account || review.draft !== draft || review.destinationKey !== destinationKey
       || (destination === 'github' && (!github?.login || github.installed === false || deployment?.state === 'publishing'))
       || (directCloudflare && (!cloudflare.account || cloudflare.deployment?.state === 'publishing'))) {

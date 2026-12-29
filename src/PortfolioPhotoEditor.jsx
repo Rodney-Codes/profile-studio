@@ -4,7 +4,7 @@ import { portfolioTarget } from './portfolioNavigation'
 import { prepareDrivePortrait } from './drivePortrait'
 import { photoPlacement, photoSize } from './portfolioHero'
 
-export default function PortfolioPhotoEditor({ photo, onChange, store, draft, portrait, onExpired }) {
+export default function PortfolioPhotoEditor({ photo, onChange, store, draft, portrait, onExpired, assertSessionActive }) {
   const [processing, setProcessing] = useState(false)
   const [error, setError] = useState('')
   const update = useRef(onChange)
@@ -34,13 +34,16 @@ export default function PortfolioPhotoEditor({ photo, onChange, store, draft, po
     setProcessing(true)
     setError('')
     try {
+      assertSessionActive?.()
       const { removePortraitBackground } = await import('./removePortraitBackground')
       const original = photo.source === 'drive' ? await store.readPhoto(draft, photo.upload.id) : url
       const cutout = await removePortraitBackground(original, signal)
       signal.throwIfAborted()
+      assertSessionActive?.()
       const next = photo.source === 'drive'
         ? { ...photo, driveCutout: await store.writePhoto(draft, await fetch(cutout).then(response => response.blob()), 'cutout') }
         : { ...photo, cutout }
+      assertSessionActive?.()
       if (!controller.signal.aborted && !update.current(next)) {
         setError('Browser storage is full. The original image is still in use.')
       }
@@ -63,9 +66,12 @@ export default function PortfolioPhotoEditor({ photo, onChange, store, draft, po
     setProcessing(true)
     setError('')
     try {
+      assertSessionActive?.()
       const { image, transparent } = await prepareDrivePortrait(file)
       controller.signal.throwIfAborted()
+      assertSessionActive?.()
       const reference = await store.writePhoto(draft, image)
+      assertSessionActive?.()
       if (!controller.signal.aborted && !update.current({ ...photo, upload: { ...reference, transparent }, driveCutout: undefined })) {
         setError('The photo was uploaded, but the browser could not save it to your draft.')
       }

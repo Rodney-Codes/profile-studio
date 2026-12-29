@@ -235,29 +235,31 @@ test('F6/F10: Drive immutable write persists pending payload first and reconcile
 
   const store = await connectDrive()
 
+  const allow = () => {}
+
   // 1. Failing local pending-write persistence aborts before calling Drive.
   const failingPending = createPendingRevisionStore(memoryStorage({ failWrite: true }))
-  await assert.rejects(store.writeImmutableRevision({ documentId: docId, envelope, pendingStore: failingPending }), /Could not persist pending revision/)
+  await assert.rejects(store.writeImmutableRevision({ documentId: docId, envelope, pendingStore: failingPending, assertSessionActive: allow }), /Could not persist pending revision/)
   assert.equal(driveFiles.size, 0)
 
   // 2. Network drop before create -> 404 on reconcile -> retries with same reservedId & exact payload.
   const storage = memoryStorage()
   const pendingStore = createPendingRevisionStore(storage)
   uploadBehavior = 'drop-before-create'
-  await assert.rejects(store.writeImmutableRevision({ documentId: docId, envelope, pendingStore }), /Network dropped/)
+  await assert.rejects(store.writeImmutableRevision({ documentId: docId, envelope, pendingStore, assertSessionActive: allow }), /Network dropped/)
   const savedPending = pendingStore.read('acct-1', docId)
   assert.equal(savedPending.fileId, 'reserved-2')
   assert.equal(pendingStore.read('acct-2', docId), null) // Account-scoped recovery
 
   uploadBehavior = 'ok'
-  const retried = await store.reconcilePendingRevision(docId, pendingStore)
+  const retried = await store.reconcilePendingRevision(docId, pendingStore, { assertSessionActive: allow })
   assert.equal(retried.status, 'retried')
   assert.equal(retried.file.id, 'reserved-2')
   assert.equal(pendingStore.read('acct-1', docId), null)
 
   // 3. 409 conflict reconciles against existing matching file without creating duplicate.
   uploadBehavior = '409-existing'
-  const reconciled = await store.writeImmutableRevision({ documentId: docId, envelope, pendingStore })
+  const reconciled = await store.writeImmutableRevision({ documentId: docId, envelope, pendingStore, assertSessionActive: allow })
   assert.equal(reconciled.status, 'reconciled')
   assert.equal(pendingStore.read('acct-1', docId), null)
 
@@ -271,7 +273,7 @@ test('F6/F10: Drive immutable write persists pending payload first and reconcile
     id: 'reserved-trashed', name: envelope.name, ownedByMe: true, trashed: true,
     appProperties: buildRevisionAppProperties(envelope), payload: JSON.stringify(envelope),
   })
-  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore), { code: 'trashed-revision' })
+  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore, { assertSessionActive: allow }), { code: 'trashed-revision' })
   assert.ok(pendingStore.read('acct-1', docId))
 
   driveFiles.set('reserved-trashed', {
@@ -279,7 +281,7 @@ test('F6/F10: Drive immutable write persists pending payload first and reconcile
     appProperties: { ...buildRevisionAppProperties(envelope), revisionHash: 'f'.repeat(64) },
     payload: JSON.stringify(envelope),
   })
-  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore), { code: 'revision-mismatch' })
+  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore, { assertSessionActive: allow }), { code: 'revision-mismatch' })
   assert.ok(pendingStore.read('acct-1', docId))
   pendingStore.clear('acct-1', docId)
 
@@ -478,6 +480,8 @@ test('S2/S5/S6/S9: query validation, tampered pending payload, folder/MIME misma
   assert.equal(readOk.envelope.revisionId, otherDocEnv.revisionId)
   await assert.rejects(store.readRevisionRecord({ ...files.get('other-file'), mimeType: 'text/plain' }), /unavailable/)
 
+  const allow = () => {}
+
   // S5: Tampered pending payload rejected before upload.
   const storage = memoryStorage()
   const pendingStore = createPendingRevisionStore(storage)
@@ -487,7 +491,7 @@ test('S2/S5/S6/S9: query validation, tampered pending payload, folder/MIME misma
     name: envelope.name, appProperties: buildRevisionAppProperties(envelope),
     envelopeJson: JSON.stringify({ ...envelope, name: 'Tampered' }),
   })
-  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore), { code: 'corrupted-pending' })
+  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore, { assertSessionActive: allow }), { code: 'corrupted-pending' })
   pendingStore.clear('acct-1', docId)
 
   // S5: Retry POST returning 409 reconciles against existing file; wrong folder/MIME rejected; 401 preserves pending state.
@@ -515,7 +519,7 @@ test('S2/S5/S6/S9: query validation, tampered pending payload, folder/MIME misma
     }
     return origFetch(input, init)
   })
-  const reconciled409 = await store.reconcilePendingRevision(docId, pendingStore)
+  const reconciled409 = await store.reconcilePendingRevision(docId, pendingStore, { assertSessionActive: allow })
   assert.equal(reconciled409.status, 'reconciled')
   assert.equal(pendingStore.read('acct-1', docId), null)
 
@@ -526,6 +530,42 @@ test('S2/S5/S6/S9: query validation, tampered pending payload, folder/MIME misma
     name: envelope.name, appProperties: buildRevisionAppProperties(envelope), envelopeJson: JSON.stringify(envelope),
   })
   expireSession = true
-  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore), { code: 'expired' })
+  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore, { assertSessionActive: allow }), { code: 'expired' })
+  assert.ok(pendingStore.read('acct-1', docId))
+  expireSession = false
+  pendingStore.clear('acct-1', docId)
+
+  // B4: Omitting mandatory assertSessionActive fails closed; authority loss before 404 retry POST preserves pending state.
+  await assert.rejects(store.writeImmutableRevision({ documentId: docId, envelope, pendingStore }), { code: 'inactive-session' })
+  await assert.rejects(store.reconcilePendingRevision(docId, pendingStore), { code: 'inactive-session' })
+
+  pendingStore.save({
+    account: 'acct-1', documentId: docId, revisionId: envelope.revisionId, fileId: 'reserved-lost-auth',
+    revisionHash: envelope.revisionHash, contentHash: envelope.contentHash,
+    name: envelope.name, appProperties: buildRevisionAppProperties(envelope), envelopeJson: JSON.stringify(envelope),
+  })
+  let active = true
+  let retryPostCalled = false
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    const url = new URL(input)
+    if (url.pathname.endsWith('/reserved-lost-auth') && (!init.method || init.method === 'GET')) {
+      active = false // Authority lost while metadata GET was in flight
+      return new Response(null, { status: 404 })
+    }
+    if (url.pathname.startsWith('/upload/drive/v3/files') && init.method === 'POST') {
+      retryPostCalled = true
+      return Response.json({})
+    }
+    return origFetch(input, init)
+  })
+  await assert.rejects(
+    store.reconcilePendingRevision(docId, pendingStore, {
+      assertSessionActive: () => {
+        if (!active) throw Object.assign(new Error('Inactive'), { code: 'inactive-session' })
+      },
+    }),
+    { code: 'inactive-session' },
+  )
+  assert.equal(retryPostCalled, false)
   assert.ok(pendingStore.read('acct-1', docId))
 })

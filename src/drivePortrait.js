@@ -58,7 +58,7 @@ function dataUrl(image) {
   })
 }
 
-export function useDrivePortrait(store, draft, photo, onExpired, onRecovered) {
+export function useDrivePortrait(store, draft, photo, onExpired, onRecovered, sessionActive = true, assertSessionActive) {
   const fromDrive = photo.source === 'drive'
   const selected = photo.source === 'drive' ? photo.driveCutout ?? photo.upload : null
   const id = selected?.id
@@ -68,10 +68,11 @@ export function useDrivePortrait(store, draft, photo, onExpired, onRecovered) {
   const restore = useEffectEvent(onRecovered)
 
   useEffect(() => {
-    if (!store || !fromDrive) return
+    if (!store || !fromDrive || !sessionActive) return
     let active = true
     async function load() {
       try {
+        assertSessionActive?.()
         if (id) {
           const url = await dataUrl(await store.readPhoto(draft, id, variant))
           if (active) setLoaded({ store, draft, id, version, url })
@@ -88,19 +89,20 @@ export function useDrivePortrait(store, draft, photo, onExpired, onRecovered) {
         const url = await dataUrl(image)
         if (!recovered.driveCutout) recovered.upload.transparent = await detectTransparency(image)
         if (!active) return
+        assertSessionActive?.()
         if (restore(store, draft, recovered)) {
           setLoaded({ store, draft, id: selected.id, version: selected.version, url })
         }
       } catch (error) {
         if (!active) return
         if (error.code === 'expired') onExpired(store)
-        else setLoaded({ store, draft, id, version, error: error.message })
+        else if (error.code !== 'inactive-session') setLoaded({ store, draft, id, version, error: error.message })
       }
     }
     load()
     return () => { active = false }
-  }, [store, draft, fromDrive, id, version, variant, onExpired])
+  }, [store, draft, fromDrive, id, version, variant, onExpired, sessionActive, assertSessionActive])
 
-  return fromDrive && store && loaded?.store === store && loaded.draft === draft && loaded.id === id && loaded.version === version
+  return fromDrive && store && sessionActive && loaded?.store === store && loaded.draft === draft && loaded.id === id && loaded.version === version
     ? loaded : null
 }

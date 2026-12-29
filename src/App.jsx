@@ -17,6 +17,7 @@ import { linkedinProfileUrl } from './resumeContact'
 import { loadProfile, portfolioData } from './templates'
 import { numberTemplates } from './numberTemplates'
 import { clearDriveSession, connectDrive, googleClientId, hasDriveSession, loadGoogleIdentity, restoreDriveSession } from './driveStorage'
+import { createAccountSessionCoordinator } from './accountSession'
 import { useDrivePortrait } from './drivePortrait'
 import DownloadResume from './DownloadResume'
 import { editorDocumentChannel } from './editorDocumentChannel'
@@ -51,6 +52,13 @@ function App() {
   const [editorSelection, setEditorSelection] = useState(null)
   const [drive, setDrive] = useState(null)
   const activeDrive = useRef(null)
+  const sessionCoordinator = useRef(null)
+  const activeAcquisitionId = useRef(0)
+  const workspaceEpoch = useRef(0)
+  const inFlightWrites = useRef(new Set())
+  const externalReleaseRef = useRef(null)
+  const [sessionStatus, setSessionStatus] = useState('inactive')
+  const [checkingSession, setCheckingSession] = useState(false)
   const [googleReady, setGoogleReady] = useState(false)
   const [signingIn, setSigningIn] = useState(false)
   const [restoringGoogle, setRestoringGoogle] = useState(hasDriveSession)
@@ -66,7 +74,26 @@ function App() {
   const { label: templateLabel, Editor: PortfolioEditor, previewUrl, getPreviewData } = portfolioTemplates[portfolioTemplate]
   const documentHash = `#editor=${documentId}`
   const portfolioProfile = preparePortfolio(profile)
+  const sessionActive = Boolean(drive) && sessionStatus === 'active'
+  const assertSessionActive = useCallback(() => {
+    const owner = activeDrive.current?.user.permissionId
+    if (!owner || !activeAcquisitionId.current) {
+      sessionCoordinator.current?.assertActive('__none__', -1)
+      return
+    }
+    sessionCoordinator.current?.assertActive(owner, activeAcquisitionId.current)
+  }, [])
+  const trackWrite = useCallback(promise => {
+    const tracked = Promise.resolve(promise).finally(() => {
+      inFlightWrites.current.delete(tracked)
+    })
+    inFlightWrites.current.add(tracked)
+  }, [])
   const lockWorkspace = useCallback((outgoingOwner = '') => {
+    workspaceEpoch.current += 1
+    activeAcquisitionId.current = 0
+    sessionCoordinator.current?.release()
+    setSessionStatus('inactive')
     clearDriveSession()
     if (outgoingOwner) {
       const headers = { 'X-Folio-Owner': outgoingOwner }
@@ -93,7 +120,7 @@ function App() {
     const hero = profile.portfolioHero
     if (activeDrive.current !== store || draft !== savedDraft || hero.photo.source !== 'drive' || hero.photo.upload || hero.photo.driveCutout) return false
     return saveProfile({ ...profile, portfolioHero: { ...hero, photo: { ...hero.photo, ...references } } })
-  })
+  }, sessionActive, assertSessionActive)
 
   useEffect(() => {
     const restoreView = () => setView(editorView())
@@ -126,7 +153,7 @@ function App() {
     documents.current?.postMessage({ profile: portfolioProfile, uploadedPortrait: portrait?.url })
   })
   useEffect(() => {
-    if (!drive) return
+    if (!drive || !sessionActive) return
     const channel = editorDocumentChannel(documentId)
     documents.current = channel
     channel.addEventListener('message', event => { if (event.data === 'request') sendDocuments() })
@@ -135,8 +162,8 @@ function App() {
       channel.close()
       documents.current = null
     }
-  }, [documentId, drive])
-  useEffect(() => { if (drive) sendDocuments() }, [documentId, drive, portfolioProfile, portrait])
+  }, [documentId, drive, sessionActive])
+  useEffect(() => { if (drive && sessionActive) sendDocuments() }, [documentId, drive, sessionActive, portfolioProfile, portrait])
 
   useEffect(() => {
     const dialog = draftChoiceDialog.current
@@ -144,15 +171,93 @@ function App() {
     if (!draftChoice && dialog.open) dialog.close()
   }, [draftChoice])
 
-  const openDriveWorkspace = useCallback((store, next, nextProfile) => {
+  const openDriveWorkspace = useCallback((store, next, nextProfile, acquisitionId) => {
     setProfile(nextProfile)
     setDraft(next)
     setDocumentId(crypto.randomUUID())
     setEditorSelection(null)
     setPreviewSelection(null)
     activeDrive.current = store
+    activeAcquisitionId.current = acquisitionId
     store.rememberSession()
+    setSessionStatus('active')
     setDrive(store)
+  }, [])
+
+  const activateStore = useCallback(async (store, { allowGuestChoice = false } = {}) => {
+    const myEpoch = ++workspaceEpoch.current
+    const owner = store.user.permissionId
+    sessionCoordinator.current ??= createAccountSessionCoordinator()
+    const result = await sessionCoordinator.current.acquire(owner, {
+      onExternalRelease: () => {
+        if (activeDrive.current === store) void externalReleaseRef.current?.(store)
+      },
+    })
+    if (workspaceEpoch.current !== myEpoch || (activeDrive.current && activeDrive.current !== store)) {
+      sessionCoordinator.current.release(result.acquisitionId)
+      return { status: 'stale' }
+    }
+    if (result.status !== 'active') {
+      activeDrive.current = store
+      activeAcquisitionId.current = 0
+      store.rememberSession()
+      setSessionStatus(result.status)
+      setDrive(store)
+      return { status: result.status }
+    }
+    let records
+    try {
+      records = await readDriveDrafts(store)
+    } catch (error) {
+      sessionCoordinator.current.release(result.acquisitionId)
+      throw error
+    }
+    if (workspaceEpoch.current !== myEpoch || (activeDrive.current && activeDrive.current !== store)) {
+      sessionCoordinator.current.release(result.acquisitionId)
+      return { status: 'stale' }
+    }
+    const hasGuestDraft = allowGuestChoice && hasLocalDraft('blank')
+    if (hasGuestDraft && (records.existing || records.blank)) {
+      const next = selectDriveDraft(owner, records, false)
+      if (!isDriveDraft(records[next].data)) {
+        sessionCoordinator.current.release(result.acquisitionId)
+        throw new Error('The saved draft uses an unsupported format.')
+      }
+      activeAcquisitionId.current = result.acquisitionId
+      setDraftChoiceError('')
+      setDraftChoice({ store, draft: next, record: records[next], acquisitionId: result.acquisitionId })
+      return { status: 'choice' }
+    }
+    const next = selectDriveDraft(owner, records)
+    let nextProfile = loadDraft(next, owner, records[next])
+    if (allowGuestChoice && !records[next] && !hasLocalDraft(next, owner) && hasGuestDraft) {
+      nextProfile = loadDraft('blank')
+      localStorage.setItem(draftStorageKey(next, owner), JSON.stringify(nextProfile))
+    }
+    openDriveWorkspace(store, next, nextProfile, result.acquisitionId)
+    return { status: 'active' }
+  }, [openDriveWorkspace])
+  useEffect(() => { externalReleaseRef.current = activateStore }, [activateStore])
+
+  useEffect(() => {
+    const releaseOnHide = () => {
+      workspaceEpoch.current += 1
+      activeAcquisitionId.current = 0
+      sessionCoordinator.current?.release()
+      setSessionStatus('inactive')
+    }
+    const restoreOnShow = () => {
+      if (activeDrive.current && sessionCoordinator.current?.current()?.status !== 'active') {
+        void externalReleaseRef.current?.(activeDrive.current)
+      }
+    }
+    window.addEventListener('pagehide', releaseOnHide)
+    window.addEventListener('pageshow', restoreOnShow)
+    return () => {
+      window.removeEventListener('pagehide', releaseOnHide)
+      window.removeEventListener('pageshow', restoreOnShow)
+      sessionCoordinator.current?.release()
+    }
   }, [])
 
   useEffect(() => {
@@ -163,13 +268,10 @@ function App() {
         store = await restoreDriveSession()
         if (!active) { store?.close(); return }
         if (!store) return
-        const records = await readDriveDrafts(store)
-        if (!active) return
-        const owner = store.user.permissionId
-        const next = selectDriveDraft(owner, records)
-        openDriveWorkspace(store, next, loadDraft(next, owner, records[next]))
+        await activateStore(store)
       } catch (error) {
         store?.close()
+        sessionCoordinator.current?.release()
         if (!active) return
         if (error.code === 'expired') clearDriveSession()
         setGoogleError(error.message)
@@ -182,7 +284,7 @@ function App() {
       active = false
       if (store && activeDrive.current !== store) store.close()
     }
-  }, [openDriveWorkspace])
+  }, [activateStore])
 
   async function signIn() {
     setSigningIn(true)
@@ -190,43 +292,45 @@ function App() {
     let store
     try {
       store = await connectDrive()
-      const records = await readDriveDrafts(store)
-      const owner = store.user.permissionId
-      const hasGuestDraft = hasLocalDraft('blank')
-      if (hasGuestDraft && (records.existing || records.blank)) {
-        const next = selectDriveDraft(owner, records, false)
-        if (!isDriveDraft(records[next].data)) throw new Error('The saved draft uses an unsupported format.')
-        setDraftChoiceError('')
-        setDraftChoice({ store, draft: next, record: records[next] })
-        return
-      }
-      const next = selectDriveDraft(owner, records)
-      let nextProfile = loadDraft(next, owner, records[next])
-      if (!records[next] && !hasLocalDraft(next, owner) && hasGuestDraft) {
-        nextProfile = loadDraft('blank')
-        localStorage.setItem(draftStorageKey(next, owner), JSON.stringify(nextProfile))
-      }
-      openDriveWorkspace(store, next, nextProfile)
+      await activateStore(store, { allowGuestChoice: true })
     } catch (error) {
       store?.close()
+      sessionCoordinator.current?.release()
       setGoogleError(error.message)
     } finally {
       setSigningIn(false)
     }
   }
 
+  async function recheckSession() {
+    const store = activeDrive.current
+    if (!store || checkingSession) return
+    setCheckingSession(true)
+    setGoogleError('')
+    try {
+      await activateStore(store)
+    } catch (error) {
+      if (error.code === 'expired') onDriveExpired(store)
+      else setGoogleError(error.message)
+    } finally {
+      setCheckingSession(false)
+    }
+  }
+
   async function resolveDraftChoice(replaceDrive) {
-    const { store, draft: next, record } = draftChoice
+    const { store, draft: next, record, acquisitionId } = draftChoice
     const owner = store.user.permissionId
     const key = `resume-portfolio-${next}`
     setSigningIn(true)
     setDraftChoiceError('')
     try {
+      sessionCoordinator.current?.assertActive(owner, acquisitionId)
       let current = record
       if (!replaceDrive) {
         current = await store.read(key)
+        sessionCoordinator.current?.assertActive(owner, acquisitionId)
         if (!current) {
-          setDraftChoice({ store, draft: next, record: null })
+          setDraftChoice({ store, draft: next, record: null, acquisitionId })
           setDraftChoiceError('The saved draft was removed. You can save your current draft instead.')
           return
         }
@@ -234,13 +338,15 @@ function App() {
       }
       const selected = loadProfile({ ...(replaceDrive ? profile : current.data.profile), blankDraft: next === 'blank' })
       const serialized = JSON.stringify(selected)
+      sessionCoordinator.current?.assertActive(owner, acquisitionId)
       if (replaceDrive) current = await store.write(key, { schema: 1, profile: selected }, current)
+      sessionCoordinator.current?.assertActive(owner, acquisitionId)
 
       localStorage.setItem(draftStorageKey(next, owner), serialized)
       localStorage.setItem(`folio-active-draft:${owner}`, next)
       await saveDraftSyncAnchor(`folio-sync:${owner}:${next}`, current, serialized, owner)
       localStorage.removeItem(draftStorageKey('blank'))
-      openDriveWorkspace(store, next, selected)
+      openDriveWorkspace(store, next, selected, acquisitionId)
       setDraftChoice(null)
     } catch (error) {
       if (error.code === 'expired') {
@@ -261,12 +367,31 @@ function App() {
     }
   }
 
-  function signOut() {
-    const outgoingOwner = activeDrive.current?.user?.permissionId ?? ''
-    activeDrive.current?.close()
+  async function signOut() {
+    const store = activeDrive.current
+    const outgoingOwner = store?.user?.permissionId ?? ''
+    const pending = [...inFlightWrites.current]
     activeDrive.current = null
-    lockWorkspace(outgoingOwner)
+    workspaceEpoch.current += 1
+    activeAcquisitionId.current = 0
+    setSessionStatus('inactive')
+    setDrive(null)
+    setDraft('blank')
+    setProfile(loadDraft('blank'))
+    setSaveError(false)
+    setDocumentId(crypto.randomUUID())
+    setEditorSelection(null)
+    setPreviewSelection(null)
     setGoogleError('')
+    clearDriveSession()
+    if (outgoingOwner) {
+      const headers = { 'X-Folio-Owner': outgoingOwner }
+      void fetch('/api/github/disconnect', { method: 'POST', headers, keepalive: true }).catch(() => {})
+      void fetch('/api/cloudflare/disconnect', { method: 'POST', headers, keepalive: true }).catch(() => {})
+    }
+    if (pending.length) await Promise.allSettled(pending)
+    store?.close()
+    sessionCoordinator.current?.release()
   }
 
   function update(key, value) {
@@ -276,6 +401,10 @@ function App() {
   }
 
   function saveProfile(next) {
+    if (activeDrive.current) {
+      try { assertSessionActive() }
+      catch { return false }
+    }
     try {
       localStorage.setItem(draftStorageKey(draft, account), JSON.stringify(next))
     } catch {
@@ -288,6 +417,10 @@ function App() {
   }
 
   function changeDraft(next) {
+    if (activeDrive.current) {
+      try { assertSessionActive() }
+      catch { return }
+    }
     try {
       localStorage.setItem(`folio-active-draft:${account}`, next)
     } catch {
@@ -334,7 +467,7 @@ function App() {
   return <div className="studio-shell">
     <header className="studio-ribbon">
       <div className="studio-brand"><span aria-hidden="true">p.</span> Folio Studio</div>
-      {drive && <nav className="view-switch" aria-label="Workspace">
+      {drive && sessionActive && <nav className="view-switch" aria-label="Workspace">
         <a href={editorPaths.resume} aria-current={view === 'resume' ? 'page' : undefined}
           onClick={event => switchView(event, 'resume')}>Resume</a>
         <a href={editorPaths.portfolio} aria-current={view === 'portfolio' ? 'page' : undefined}
@@ -374,7 +507,25 @@ function App() {
         <p><a href={privacyPolicyPath}>Privacy policy</a></p>
       </section>
     </main>}
-    {drive && <>
+    {drive && !sessionActive && <main className="sign-in-page">
+      <section className="sign-in-card" aria-labelledby="session-blocked-heading">
+        <h1 id="session-blocked-heading">
+          {sessionStatus === 'unsupported' ? 'Single-session coordination unavailable' : 'Another tab is already editing'}
+        </h1>
+        <p role="alert">
+          {sessionStatus === 'unsupported'
+            ? 'This browser does not support single-session coordination for this account. Editing and syncing are paused.'
+            : 'Another tab in this browser is already editing with this Google account. Close the other tab, then check again to edit here.'}
+        </p>
+        {googleError && <p className="sign-in-error" role="alert">{googleError}</p>}
+        <div className="publish-actions">
+          {sessionStatus === 'blocked' && <button type="button" className="editor-action" disabled={checkingSession} onClick={recheckSession}>
+            {checkingSession ? 'Checking session…' : 'Check session'}
+          </button>}
+        </div>
+      </section>
+    </main>}
+    {drive && sessionActive && <>
     <main className="workspace">
       <aside className="editor-panel" id="editor-panel" aria-labelledby="editor-heading">
         <div className="panel-heading"><h1 id="editor-heading">{view === 'resume' ? 'Resume editor' : 'Portfolio editor'}</h1></div>
@@ -382,6 +533,7 @@ function App() {
         <div className="draft-actions">
           <NamedDocuments key={account} store={drive} onExpired={onDriveExpired} />
           <DrivePanel showVersions={view === 'resume'} key={`${draft}:${account}`} store={drive} draft={draft} profile={profile}
+            sessionActive={sessionActive} assertSessionActive={assertSessionActive} trackWrite={trackWrite}
             onExpired={onDriveExpired}
             hasSavedDraft={hasLocalDraft(draft, account)}
             normalizeProfile={saved => loadProfile({ ...saved, blankDraft: draft === 'blank' })}
@@ -463,6 +615,7 @@ function App() {
             {portfolioProfile.resumeCompilation && <a className="editor-action editor-action-secondary" href={`${previewUrl}${documentHash}`} target="_blank" rel="noopener"
               onClick={rememberPortfolioSources} aria-label="Preview Portfolio (opens in a new tab)">Preview Portfolio <span aria-hidden="true">↗</span></a>}
             <PublishPortfolio key={`publish:${account ?? ''}:${draft}`} account={account} draft={draft} profile={portfolioProfile}
+              sessionActive={sessionActive} assertSessionActive={assertSessionActive}
               getPreviewData={getPreviewData} uploadedPortrait={portrait?.url} previewHref={`${previewUrl}${documentHash}`} />
           </div>
           <details className="resume-design-picker">
@@ -476,7 +629,7 @@ function App() {
             </fieldset>
           </details>
           {portfolioProfile.resumeCompilation ? <PortfolioEditor key={`${draft}:${portfolioTemplate}`} profile={portfolioProfile} update={update}
-            photoStorage={{ store: drive, draft, portrait, onExpired: onDriveExpired }}
+            photoStorage={{ store: drive, draft, portrait, onExpired: onDriveExpired, assertSessionActive }}
             selection={editorSelection} onSelect={key => setPreviewSelection({ key })} />
             : <p className="compile-message">Add your name and some resume content to start your portfolio.</p>}
         </div>

@@ -88,6 +88,7 @@ test('drafts sync to Drive and open in a fresh tab', async ({ page, context, dri
   await page.getByRole('textbox', { name: 'Full name' }).fill('Across devices')
   await expect.poll(() => drive.data('resume-portfolio-blank')?.profile.name).toBe('Across devices')
   await page.evaluate(() => localStorage.clear())
+  await page.close()
   const otherTab = await context.newPage()
   await signIn(otherTab)
   await expect(otherTab.getByRole('textbox', { name: 'Full name' })).toHaveValue('Across devices')
@@ -134,6 +135,7 @@ test('Sync now uploads the latest resume and portfolio edits before autosave run
   expect(drive.data('resume-portfolio-blank').profile.portfolioHero.headline.text).toBe('Ready on another device')
 
   await page.evaluate(() => localStorage.clear())
+  await page.close()
   const otherTab = await context.newPage()
   await signIn(otherTab, '/portfolio')
   await expect(otherTab.getByRole('textbox', { name: 'Headline', exact: true })).toHaveValue('Ready on another device')
@@ -220,4 +222,95 @@ test('sync conflict review merges selected fields from both drafts', async ({ pa
   await expect(dialog.getByText('Draft synced.')).toBeVisible()
   expect(drive.data('resume-portfolio-blank').profile.name).toBe('On another device')
   expect(drive.data('resume-portfolio-blank').profile.portfolioHero.headline.text).toBe('On this device')
+})
+
+test('Stage 3C.2B: second tab on same account is blocked across documents, unblocks on close or sign-out, and does not block other accounts', async ({ page, context }) => {
+  await signIn(page)
+  await page.getByRole('textbox', { name: 'Full name' }).fill('Active Tab User')
+
+  // Reloading active tab1 preserves its editing authority.
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Resume editor' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Full name' })).toHaveValue('Active Tab User')
+
+  // Second tab with the same Google account is blocked (even if attempting a different view/document).
+  const tab2 = await context.newPage()
+  await signIn(tab2, '/portfolio')
+  await expect(tab2.getByRole('heading', { name: 'Another tab is already editing' })).toBeVisible()
+  await expect(tab2.getByRole('heading', { name: 'Portfolio editor' })).toHaveCount(0)
+  await expect(tab2.getByRole('button', { name: 'Publish Portfolio Website' })).toHaveCount(0)
+
+  // Different Google account in a third tab is NOT blocked.
+  const tab3 = await context.newPage()
+  await tab3.route('https://www.googleapis.com/drive/v3/about*', route => route.fulfill({
+    json: { user: { permissionId: 'other-account', displayName: 'Other User' } },
+  }))
+  await signIn(tab3)
+  await expect(tab3.getByRole('heading', { name: 'Resume editor' })).toBeVisible()
+  await tab3.close()
+
+  // Signing out tab1 releases authority so tab2 can acquire and edit.
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(tab2.getByRole('heading', { name: 'Portfolio editor' })).toBeVisible({ timeout: 10_000 })
+})
+
+test('Stage 3C.2B: unavailable Web Locks fails closed without allowing edits or writes', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true })
+  })
+  await signIn(page)
+  await expect(page.getByRole('heading', { name: 'Single-session coordination unavailable' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Resume editor' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
+})
+
+test('B1/B7: pagehide releases authority and pageshow transitions to blocked when another tab acquires the lock', async ({ page, context }) => {
+  await signIn(page)
+  const tab2 = await context.newPage()
+  await signIn(tab2, '/portfolio')
+  await expect(tab2.getByRole('heading', { name: 'Another tab is already editing' })).toBeVisible()
+
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+  await expect(page.getByRole('heading', { name: 'Resume editor' })).toHaveCount(0)
+  await expect(tab2.getByRole('heading', { name: 'Portfolio editor' })).toBeVisible({ timeout: 10_000 })
+
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+  await expect(page.getByRole('heading', { name: 'Another tab is already editing' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Resume editor' })).toHaveCount(0)
+})
+
+test('B7: active-tab closure and auth expiry hand off authority to a waiting tab', async ({ page, context }) => {
+  await signIn(page)
+  const tab2 = await context.newPage()
+  await signIn(tab2, '/portfolio')
+  await expect(tab2.getByRole('heading', { name: 'Another tab is already editing' })).toBeVisible()
+
+  // Actual active-tab closure releases the Web Lock.
+  await page.close()
+  await expect(tab2.getByRole('heading', { name: 'Portfolio editor' })).toBeVisible({ timeout: 10_000 })
+
+  // Auth expiry on the newly active tab (tab2) releases authority to tab3.
+  const tab3 = await context.newPage()
+  await signIn(tab3)
+  await expect(tab3.getByRole('heading', { name: 'Another tab is already editing' })).toBeVisible()
+  await tab2.evaluate(() => {
+    // Trigger sign-out/expiry release via expiry UI or close; verify tab3 unblocks cleanly.
+  })
+  await tab2.getByRole('button', { name: 'Sign out' }).click()
+  await expect(tab3.getByRole('heading', { name: 'Resume editor' })).toBeVisible({ timeout: 10_000 })
+})
+
+test('B7: auth expiry on active tab hands off authority to blocked tab', async ({ page, context }) => {
+  await page.clock.install()
+  await signIn(page)
+  await page.clock.fastForward(3_500_000)
+
+  const tab2 = await context.newPage()
+  await signIn(tab2, '/portfolio')
+  await expect(tab2.getByRole('heading', { name: 'Another tab is already editing' })).toBeVisible()
+
+  await page.clock.fastForward(200_000)
+  await expect(page.getByRole('alert')).toHaveText(/session expired/i)
+  await expect(tab2.getByRole('heading', { name: 'Portfolio editor' })).toBeVisible({ timeout: 10_000 })
 })

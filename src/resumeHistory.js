@@ -23,10 +23,12 @@ function readAsDataUrl(file) {
   })
 }
 
-export async function saveResumeVersion(store, draft, file, snapshot) {
+export async function saveResumeVersion(store, draft, file, snapshot, { assertSessionActive } = {}) {
+  assertSessionActive?.()
   if (file.size > maxPdfBytes) throw new Error('The generated resume PDF exceeds the 4 MB limit for version history.')
   if (await file.slice(0, 5).text() !== '%PDF-') throw new Error('The resume PDF could not be generated.')
   const key = `resume-history-${draft}`
+  assertSessionActive?.()
   const previous = await store.read(key)
   const versions = historyVersions(previous)
   if (versions.some(version => JSON.stringify(version.snapshot) === JSON.stringify(snapshot))) {
@@ -36,6 +38,7 @@ export async function saveResumeVersion(store, draft, file, snapshot) {
   const next = [{
     id: crypto.randomUUID(), savedAt: new Date().toISOString(), pdf, snapshot,
   }, ...versions].slice(0, 5)
+  assertSessionActive?.()
   await store.write(key, { schema: 1, versions: next }, previous)
   return { versions: next, duplicate: false }
 }

@@ -6,6 +6,7 @@ import {
   verifyRevisionMetadataConsistency,
 } from './revisionGraph.js'
 import { createPendingRevisionStore } from './pendingRevisionStore.js'
+import { inactiveSessionError } from './accountSession.js'
 
 const scope = 'https://www.googleapis.com/auth/drive.file'
 const api = 'https://www.googleapis.com/drive/v3'
@@ -312,7 +313,9 @@ async function createDriveStorage({ token, expiresAt }) {
       if (metaError) throw new Error(metaError)
       return { file: fileMeta, envelope }
     },
-    async reconcilePendingRevision(documentId, pendingStore = createPendingRevisionStore(), { retryOn404 = true } = {}) {
+    async reconcilePendingRevision(documentId, pendingStore = createPendingRevisionStore(), { retryOn404 = true, assertSessionActive } = {}) {
+      if (typeof assertSessionActive !== 'function') throw inactiveSessionError()
+      assertSessionActive()
       if (!driveId(documentId)) throw new Error('Invalid document identity.')
       const pending = pendingStore.read(user.permissionId, documentId)
       if (!pending) return null
@@ -339,6 +342,7 @@ async function createDriveStorage({ token, expiresAt }) {
       if (metaResponse.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
       if (metaResponse.status === 404) {
         if (!retryOn404) throw new Error('Pending revision was not found on Drive. Retry saving.')
+        assertSessionActive()
         const boundary = `folio-${crypto.randomUUID()}`
         const metadata = {
           id: pending.fileId,
@@ -358,7 +362,7 @@ async function createDriveStorage({ token, expiresAt }) {
           signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)]),
         })
         if (retryResponse.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
-        if (retryResponse.status === 409) return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false })
+        if (retryResponse.status === 409) return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false, assertSessionActive })
         if (!retryResponse.ok) throw new Error(`The storage service could not complete the request (${retryResponse.status}).`)
         const retried = await retryResponse.json()
         if (retried.id !== pending.fileId || retried.ownedByMe !== true || retried.trashed !== false
@@ -366,6 +370,7 @@ async function createDriveStorage({ token, expiresAt }) {
           || verifyRevisionMetadataConsistency(retried, expectedEnvelope) !== null) {
           throw Object.assign(new Error('The reserved Drive file contains mismatched content.'), { code: 'revision-mismatch' })
         }
+        assertSessionActive?.()
         pendingStore.clear(user.permissionId, documentId)
         return { status: 'retried', file: retried, envelope: expectedEnvelope }
       }
@@ -385,10 +390,13 @@ async function createDriveStorage({ token, expiresAt }) {
       if (metaError || envelope.revisionHash !== pending.revisionHash) {
         throw Object.assign(new Error(metaError || 'The reserved Drive file contains mismatched content.'), { code: 'revision-mismatch' })
       }
+      assertSessionActive?.()
       pendingStore.clear(user.permissionId, documentId)
       return { status: 'reconciled', file, envelope }
     },
-    async writeImmutableRevision({ documentId, envelope, pendingStore = createPendingRevisionStore() }) {
+    async writeImmutableRevision({ documentId, envelope, pendingStore = createPendingRevisionStore(), assertSessionActive } = {}) {
+      if (typeof assertSessionActive !== 'function') throw inactiveSessionError()
+      assertSessionActive()
       if (!driveId(documentId)) throw new Error('Invalid document identity.')
       pendingStore.assertAvailable()
       const validation = await validateRevisionEnvelope(envelope)
@@ -404,6 +412,7 @@ async function createDriveStorage({ token, expiresAt }) {
 
       const appProperties = buildRevisionAppProperties(envelope)
       const envelopeJson = JSON.stringify(envelope)
+      assertSessionActive?.()
       pendingStore.save({
         account: user.permissionId,
         documentId,
@@ -437,19 +446,20 @@ async function createDriveStorage({ token, expiresAt }) {
           signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)]),
         })
       } catch {
-        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: true })
+        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: true, assertSessionActive })
       }
       if (response.status === 401) throw Object.assign(new Error('Your session expired. Sign in again to resume syncing.'), { code: 'expired' })
       if (response.status === 409 || response.status >= 500) {
-        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: true })
+        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: true, assertSessionActive })
       }
       if (!response.ok) throw new Error(`The storage service could not complete the request (${response.status}).`)
       const created = await response.json()
       if (created.id !== reservedId || created.ownedByMe !== true || created.trashed !== false
         || created.mimeType !== jsonMime || !Array.isArray(created.parents) || !created.parents.includes(folder)
         || verifyRevisionMetadataConsistency(created, envelope) !== null) {
-        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false })
+        return this.reconcilePendingRevision(documentId, pendingStore, { retryOn404: false, assertSessionActive })
       }
+      assertSessionActive?.()
       pendingStore.clear(user.permissionId, documentId)
       return { status: 'created', file: created, envelope }
     },
